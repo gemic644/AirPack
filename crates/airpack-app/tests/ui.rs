@@ -94,6 +94,41 @@ fn browsing_snapshot() {
 }
 
 #[test]
+fn preview_snapshot() {
+    let tmp = fixture();
+    let archive = tmp.path().join("test.7z");
+    let mut h = Harness::with(
+        Setup::new().size(1100, 720).theme(theme::light()),
+        AirPack::new(Some(archive)),
+    );
+    for _ in 0..300 {
+        h.frame();
+        if h.app.is_browsing() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        h.app.is_browsing(),
+        "archive did not load: {:?}",
+        h.app.last_error()
+    );
+    h.app.enter_dir("files");
+    h.app.select_only("files/readme.txt");
+    h.frame();
+    for _ in 0..100 {
+        h.frame();
+        if h.app.preview_text().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(h.app.preview_text(), Some("hello\n"));
+    h.frame();
+    h.assert_snapshot("preview");
+}
+
+#[test]
 fn dark_snapshot() {
     let tmp = fixture();
     let archive = tmp.path().join("test.7z");

@@ -15,7 +15,7 @@ use airpack_core::format::{Change, CreateOptions, ExtractOptions, UpdateOptions}
 use airpack_core::model::EntryKind;
 use airpack_core::safety::Overwrite;
 use airpack_core::{Error, FormatId, Limits, Selection, sources};
-use cpui::{Align, App, Appearance, IconName, Options, TableColumn, Ui, Waker};
+use cpui::{Align, App, Appearance, Bitmap, IconName, Options, TableColumn, Ui, Waker};
 use state::{Browser, size_text};
 
 const FILE_FILTERS: &[&str] = &[
@@ -42,6 +42,36 @@ enum Screen {
     Empty,
     /// An archive is loading.
     Loading,
+}
+
+/// What the preview panel shows.
+enum PreviewState {
+    /// No preview.
+    None,
+    /// The entry is being extracted.
+    Pending,
+    /// Text of the entry.
+    Text(String),
+    /// A decoded image.
+    Image(Bitmap),
+    /// A short message instead of a preview.
+    Notice(String),
+    /// The preview failed.
+    Failed(String),
+}
+
+/// A row the user picked or a request to clear the preview.
+enum Picked {
+    /// An entry to preview or to open with another program.
+    Entry {
+        archive: PathBuf,
+        entry: String,
+        size: u64,
+        password: Option<String>,
+        open: bool,
+    },
+    /// Nothing previewable is selected.
+    Clear,
 }
 
 /// Extract dialog state.
@@ -116,6 +146,12 @@ pub struct AirPack {
     sfx_checked: bool,
     sfx_temp: Option<tempfile::TempPath>,
     sfx_dest: Option<PathBuf>,
+    preview: PreviewState,
+    preview_entry: Option<String>,
+    preview_file: Option<PathBuf>,
+    preview_dir: Option<tempfile::TempDir>,
+    preview_aux: Option<jobs::Job>,
+    open_dirs: Vec<tempfile::TempDir>,
     start: Option<PathBuf>,
     job_fraction: f32,
 }
@@ -140,12 +176,19 @@ impl AirPack {
             sfx_checked: false,
             sfx_temp: None,
             sfx_dest: None,
+            preview: PreviewState::None,
+            preview_entry: None,
+            preview_file: None,
+            preview_dir: None,
+            preview_aux: None,
+            open_dirs: Vec::new(),
             start,
             job_fraction: 0.0,
         }
     }
 
     fn start_list(&mut self, path: PathBuf, password: Option<String>, waker: Waker) {
+        self.clear_preview();
         self.screen = Screen::Loading;
         self.browser = None;
         self.job = Some(jobs::spawn_list(path, password, waker));
@@ -241,6 +284,7 @@ impl AirPack {
                 Err(Error::Cancelled) => self.toast = Some(("已取消".into(), true)),
                 Err(e) => self.error = Some(e.to_string()),
             },
+            jobs::JobDone::Preview { .. } | jobs::JobDone::OpenReady { .. } => {}
             jobs::JobDone::Tested(result) => match result {
                 Ok(r) => {
                     self.toast = Some((
@@ -394,6 +438,120 @@ impl AirPack {
             (bytes, files),
             waker,
         ));
+    }
+
+    fn cancel_preview(&mut self) {
+        if let Some(job) = self.preview_aux.take() {
+            job.ctl.cancel();
+        }
+    }
+
+    fn clear_preview(&mut self) {
+        self.cancel_preview();
+        self.preview = PreviewState::None;
+        self.preview_entry = None;
+        self.preview_file = None;
+        self.preview_dir = None;
+    }
+
+    fn poll_preview(&mut self, waker: Waker) {
+        let Some(job) = &self.preview_aux else { return };
+        match job.rx.try_recv() {
+            Ok(jobs::JobDone::Preview { entry, result }) => {
+                self.preview_aux = None;
+                match result {
+                    Ok(payload) => {
+                        self.preview_file = Some(payload.file.clone());
+                        self.preview_dir = Some(payload.dir);
+                        let ext = entry.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+                        self.preview = if payload.truncated {
+                            PreviewState::Notice(
+                                "文件较大，只提取了前 256 KiB；可双击用其他程序打开".into(),
+                            )
+                        } else if ext == "png" {
+                            match Bitmap::from_png(&payload.bytes) {
+                                Ok(bitmap) => PreviewState::Image(bitmap),
+                                Err(_) => PreviewState::Notice("无法解码这张 PNG 图片".into()),
+                            }
+                        } else if ext == "jpg" || ext == "jpeg" {
+                            match Bitmap::from_jpeg(&payload.bytes) {
+                                Ok(bitmap) => PreviewState::Image(bitmap),
+                                Err(_) => PreviewState::Notice("无法解码这张 JPEG 图片".into()),
+                            }
+                        } else {
+                            PreviewState::Text(String::from_utf8_lossy(&payload.bytes).into_owned())
+                        };
+                    }
+                    Err(e) => self.preview = PreviewState::Failed(e.to_string()),
+                }
+            }
+            Ok(jobs::JobDone::OpenReady { result, .. }) => {
+                self.preview_aux = None;
+                match result {
+                    Ok((path, dir)) => {
+                        self.open_dirs.push(dir);
+                        if let Err(e) = open_with_os(&path) {
+                            self.error = Some(format!("无法打开文件：{e}"));
+                        }
+                    }
+                    Err(e) => self.error = Some(e.to_string()),
+                }
+            }
+            Ok(_) => {}
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                self.preview_aux = None;
+                self.preview = PreviewState::Failed("预览任务异常结束".into());
+            }
+        }
+        let _ = waker;
+    }
+
+    fn request_preview(
+        &mut self,
+        archive: PathBuf,
+        entry: String,
+        size: u64,
+        password: Option<String>,
+        waker: Waker,
+    ) {
+        if self.preview_entry.as_deref() == Some(entry.as_str()) {
+            return;
+        }
+        self.cancel_preview();
+        self.preview_entry = Some(entry.clone());
+        self.preview_file = None;
+        self.preview_dir = None;
+        if size > 16 * 1024 * 1024 {
+            self.preview = PreviewState::Notice("文件较大，双击可用其他程序打开".into());
+            return;
+        }
+        self.preview = PreviewState::Pending;
+        self.preview_aux = Some(jobs::spawn_preview(
+            archive,
+            entry,
+            password,
+            256 * 1024,
+            waker,
+        ));
+    }
+
+    fn request_open(
+        &mut self,
+        archive: PathBuf,
+        entry: String,
+        password: Option<String>,
+        waker: Waker,
+    ) {
+        let cached = self.preview_file.clone();
+        if self.preview_entry.as_deref() == Some(entry.as_str())
+            && let Some(file) = cached
+        {
+            self.open_file(&file);
+            return;
+        }
+        self.cancel_preview();
+        self.preview_aux = Some(jobs::spawn_open(archive, entry, password, waker));
     }
 
     /// If this executable carries an appended archive, extract it next to itself.
@@ -600,9 +758,9 @@ impl AirPack {
         });
     }
 
-    fn table_ui(&mut self, ui: &mut Ui<'_>) {
+    fn table_ui(&mut self, ui: &mut Ui<'_>) -> Option<Picked> {
         let Some(browser) = &mut self.browser else {
-            return;
+            return None;
         };
         let rows = browser.children();
         if rows.is_empty() {
@@ -611,7 +769,7 @@ impl AirPack {
             } else {
                 ui.empty("没有匹配的条目");
             }
-            return;
+            return None;
         }
         let mut selected: BTreeSet<usize> = rows
             .iter()
@@ -674,10 +832,113 @@ impl AirPack {
         if response.sort_changed() {
             browser.sort = sort;
         }
-        if let Some(i) = response.activated()
-            && rows[i].is_dir
-        {
-            browser.enter(&rows[i].path);
+        let activated = response.activated();
+        let mut picked = None;
+        if let Some(i) = activated {
+            if rows[i].is_dir {
+                browser.enter(&rows[i].path);
+            } else {
+                picked = Some(Picked::Entry {
+                    archive: browser.path.clone(),
+                    entry: rows[i].path.clone(),
+                    size: rows[i].size,
+                    password: browser.password.clone(),
+                    open: true,
+                });
+            }
+        } else if selected.len() == 1 {
+            let i = *selected.iter().next().expect("one index");
+            if rows[i].is_dir {
+                picked = Some(Picked::Clear);
+            } else {
+                picked = Some(Picked::Entry {
+                    archive: browser.path.clone(),
+                    entry: rows[i].path.clone(),
+                    size: rows[i].size,
+                    password: browser.password.clone(),
+                    open: false,
+                });
+            }
+        } else {
+            picked = Some(Picked::Clear);
+        }
+        if let Some(file) = self.preview_file.clone() {
+            let table_response = response.response();
+            let _ = ui.drag_out(&table_response, || cpui::DragOut::files([file]));
+        }
+        picked
+    }
+
+    fn browser_area(&mut self, ui: &mut Ui<'_>) {
+        let show = self.preview_entry.is_some() && !matches!(self.preview, PreviewState::None);
+        let mut picked = None;
+        ui.row().w_fill().h_fill().children(|ui| {
+            ui.column().w_fill().h_fill().children(|ui| {
+                picked = self.table_ui(ui);
+            });
+            if show {
+                ui.vertical_separator();
+                ui.column()
+                    .w(320)
+                    .h_fill()
+                    .children(|ui| self.preview_ui(ui));
+            }
+        });
+        match picked {
+            Some(Picked::Entry {
+                archive,
+                entry,
+                size,
+                password,
+                open,
+            }) => {
+                if open {
+                    self.request_open(archive, entry, password, ui.waker());
+                } else {
+                    self.request_preview(archive, entry, size, password, ui.waker());
+                }
+            }
+            Some(Picked::Clear) => self.clear_preview(),
+            None => {}
+        }
+    }
+
+    fn preview_ui(&mut self, ui: &mut Ui<'_>) {
+        let entry = self.preview_entry.clone().unwrap_or_default();
+        let file = self.preview_file.clone();
+        let mut open_clicked = false;
+        let name = entry.rsplit('/').next().unwrap_or(&entry).to_string();
+        let _keep_alive = self.preview_dir.as_ref();
+        ui.column().w_fill().h_fill().p(12).gap(6).children(|ui| {
+            ui.text(&name);
+            ui.text(&entry).muted().mono();
+            match &self.preview {
+                PreviewState::Pending => {
+                    ui.row().gap(8).children(|ui| {
+                        ui.spinner();
+                        ui.text("正在提取…").muted();
+                    });
+                }
+                PreviewState::Text(text) => {
+                    ui.scroll().w_fill().h_fill().children(|ui| {
+                        ui.text(text).mono();
+                    });
+                }
+                PreviewState::Image(bitmap) => {
+                    ui.image(bitmap).w(280);
+                    ui.text("可从列表把文件拖到其他程序").muted();
+                }
+                PreviewState::Notice(message) | PreviewState::Failed(message) => {
+                    ui.text(message).muted();
+                }
+                PreviewState::None => {}
+            }
+            if file.is_some() && ui.button("用其他程序打开").small().clicked() {
+                open_clicked = true;
+            }
+        });
+        if open_clicked && let Some(file) = file {
+            self.open_file(&file);
         }
     }
 
@@ -1149,6 +1410,7 @@ impl App for AirPack {
             self.start_sfx(waker.clone());
         }
         self.poll_job(waker.clone());
+        self.poll_preview(waker.clone());
         self.poll_dialogs(ui, &waker);
 
         if self.job.is_none() && self.screen_is_empty() {
@@ -1165,7 +1427,7 @@ impl App for AirPack {
             ui.separator();
             if self.browser.is_some() {
                 self.path_bar(ui);
-                self.table_ui(ui);
+                self.browser_area(ui);
             } else {
                 self.empty_ui(ui);
             }
@@ -1208,10 +1470,32 @@ impl AirPack {
         self.browser.as_ref().map_or("", |b| b.dir.as_str())
     }
 
+    /// The text currently shown in the preview panel, for tests.
+    pub fn preview_text(&self) -> Option<&str> {
+        match &self.preview {
+            PreviewState::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// Selects one path in the open archive, for tests.
+    pub fn select_only(&mut self, path: &str) {
+        if let Some(b) = &mut self.browser {
+            b.selected.clear();
+            b.selected.insert(path.to_string());
+        }
+    }
+
     /// Enters a directory by path, for tests.
     pub fn enter_dir(&mut self, path: &str) {
         if let Some(b) = &mut self.browser {
             b.enter(path);
+        }
+    }
+
+    fn open_file(&mut self, file: &Path) {
+        if let Err(e) = open_with_os(file) {
+            self.error = Some(format!("无法打开文件：{e}"));
         }
     }
 
@@ -1241,4 +1525,54 @@ pub fn run(start: Option<PathBuf>) -> Result<(), cpui::Error> {
         .min_size(720, 480)
         .theme(theme::light());
     cpui::run(options, AirPack::new(start))
+}
+
+/// Opens a file with the system's default program.
+fn open_with_os(path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let wide = |s: &std::ffi::OsStr| {
+            s.encode_wide()
+                .chain(std::iter::once(0))
+                .collect::<Vec<u16>>()
+        };
+        let op = wide(std::ffi::OsStr::new("open"));
+        let file = wide(path.as_os_str());
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                op.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (result as isize) <= 32 {
+            return Err(std::io::Error::other("ShellExecuteW failed"));
+        }
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        Ok(())
+    }
 }
