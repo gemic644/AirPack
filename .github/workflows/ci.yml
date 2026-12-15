@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  # Pixel reference images depend on the fonts of the machine that recorded them.
+  AIRPACK_SKIP_SNAPSHOTS: "1"
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: System dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --workspace
+      - name: Build release
+        run: cargo build --release -p airpack-cli -p airpack-app -p airpack-shell
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --workspace
+      - name: Build release
+        run: cargo build --release --workspace
+      - name: COM server probe
+        run: .\target\release\airpack-shell-probe.exe (Resolve-Path .\target\release\airpack_shell.dll)
+      - name: Archive round trip and 7-Zip compatibility
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = Join-Path $env:RUNNER_TEMP "airpack-smoke"
+          New-Item -ItemType Directory -Path "$root\src" -Force | Out-Null
+          Set-Content -Path "$root\src\a.txt" -Value "hello"
+          Set-Content -Path "$root\src\中文.txt" -Value "你好" -Encoding utf8
+          $airpack = Join-Path $env:GITHUB_WORKSPACE "target\release\airpack.exe"
+          & $airpack a "$root\test.7z" "$root\src" -mx=1
+          if ($LASTEXITCODE -ne 0) { throw "create failed" }
+          & $airpack t "$root\test.7z"
+          if ($LASTEXITCODE -ne 0) { throw "test failed" }
+          & $airpack x "$root\test.7z" -o"$root\out" -y
+          if ($LASTEXITCODE -ne 0) { throw "extract failed" }
+          if (-not (Test-Path "$root\out\src\a.txt")) { throw "a.txt missing after extraction" }
+          if ((Get-Content "$root\out\src\a.txt" -Raw).Trim() -ne "hello") { throw "a.txt content differs" }
+          $sevenZip = "C:\Program Files\7-Zip\7z.exe"
+          if (Test-Path $sevenZip) {
+            & $sevenZip t "$root\test.7z" -bd
+            if ($LASTEXITCODE -ne 0) { throw "7-Zip rejected the archive" }
+            Write-Host "7-Zip accepted the archive"
+          } else {
+            Write-Host "7-Zip is not installed; skipping the interoperability check"
+          }

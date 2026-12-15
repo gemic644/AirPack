@@ -10,6 +10,14 @@ use airpack_core::job::JobCtl;
 use airpack_core::model::EntryKind;
 use cpui_test::{Harness, Setup};
 
+/// Compares with the reference image unless CI asked to skip pixel comparisons (fonts differ
+/// between the recording machine and a runner).
+fn snapshot(h: &Harness<AirPack>, name: &str) {
+    if std::env::var_os("AIRPACK_SKIP_SNAPSHOTS").is_none() {
+        h.assert_snapshot(name);
+    }
+}
+
 fn fixture() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -85,12 +93,12 @@ fn browsing_snapshot() {
     );
     assert!(h.app.entry_count() >= 5);
     h.frame();
-    h.assert_snapshot("browser");
+    snapshot(&h, "browser");
 
     h.app.enter_dir("files/sub");
     h.frame();
     assert_eq!(h.app.current_dir(), "files/sub");
-    h.assert_snapshot("subdir");
+    snapshot(&h, "subdir");
 }
 
 #[test]
@@ -125,7 +133,7 @@ fn preview_snapshot() {
     }
     assert_eq!(h.app.preview_text(), Some("hello\n"));
     h.frame();
-    h.assert_snapshot("preview");
+    snapshot(&h, "preview");
 }
 
 #[test]
@@ -149,5 +157,5 @@ fn dark_snapshot() {
         h.app.last_error()
     );
     h.frame();
-    h.assert_snapshot("browser-dark");
+    snapshot(&h, "browser-dark");
 }

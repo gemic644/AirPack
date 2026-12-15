@@ -1,5 +1,7 @@
 # AirPack
 
+[![CI](https://github.com/gemic644/AirPack/actions/workflows/ci.yml/badge.svg)](https://github.com/gemic644/AirPack/actions/workflows/ci.yml)
+
 一个用 Rust 编写的归档工具：命令行与桌面界面，支持创建、解压、测试、更新和浏览多种归档格式。界面使用 [CPUI](https://github.com/DEEIX-AI/cpui) 在 CPU 上渲染，视觉语言参考现代文件管理器（自定义暖中性色底、橙色强调、32 像素行高），但主题、图标和代码全部为本项目原创。
 
 状态：0.1，Linux 与 Windows 均可构建，同一套测试在两个平台运行（Windows 版通过 Wine 运行）。
@@ -138,6 +140,15 @@ airpack-app archive.7z
 - 分卷归档与自解压归档只读：要更新需先合并/取出内部归档。
 - 自解压的存根本身就是 AirPack 的界面程序：解压目标固定为程序旁的文件夹，不支持自定义安装脚本或图标。
 - 外壳集成的右键命令一次处理一个选中项（Windows 对 `%1` 的调用是逐项的）。
+
+## 持续集成
+
+`.github/workflows/ci.yml` 在 GitHub Actions 上运行两个任务：
+
+- Linux：格式检查、Clippy `-D warnings`、全部测试、发布构建。
+- Windows（`windows-latest` 原生，不是 Wine）：同一套测试、发布构建、`airpack-shell-probe` COM 探针，以及创建/测试/解压后交给系统 7-Zip 校验的冒烟测试。
+
+像素快照比对在 CI 中跳过（参考图依赖录制机器的字体），其余断言照常执行；本地运行 `scripts/check.sh` 仍会比对快照。
 
 ## 测试
 
