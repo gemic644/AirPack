@@ -134,13 +134,8 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
-      - name: Build and sign MSIX
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $out = Join-Path $env:RUNNER_TEMP "airpack-msix"
-          pwsh -NoProfile -ExecutionPolicy Bypass -File ./crates/airpack-shell/packaging/build-msix.ps1 -Sign -OutDir $out
-          if ($LASTEXITCODE -ne 0) { throw "build-msix.ps1 failed" }
+      - name: Build release
+        run: cargo build --release --locked -p airpack-cli -p airpack-app -p airpack-shell
       - name: Package Windows artifacts
         shell: pwsh
         run: |
@@ -173,11 +168,6 @@ jobs:
           foreach ($name in "airpack.exe", "airpack-app.exe", "airpack_shell.dll") {
               if (-not (Test-Path (Join-Path $check $name))) { throw "$name is missing from $zip" }
           }
-          & (Join-Path $release "airpack-shell-probe.exe") (Join-Path $release "airpack_shell.dll")
-          if ($LASTEXITCODE -ne 0) { throw "COM server probe failed" }
-          $msix = Join-Path $env:RUNNER_TEMP "airpack-msix"
-          Copy-Item (Join-Path $msix "AirPack.msix") (Join-Path $dist "AirPack-$version-windows-x64.msix")
-          Copy-Item (Join-Path $msix "AirPack.cer") (Join-Path $dist "AirPack-$version-windows-x64.cer")
           Get-ChildItem $dist | Select-Object Name, Length
       - uses: actions/upload-artifact@v7
         with:
@@ -303,8 +293,6 @@ jobs:
           linux_zip="AirPack-${VERSION}-linux-x64.zip"
           for file in \
             "$win_zip" \
-            "AirPack-${VERSION}-windows-x64.msix" \
-            "AirPack-${VERSION}-windows-x64.cer" \
             "$linux_zip" \
             "AirPack-${VERSION}-linux-x64.tar.gz"; do
             if [[ ! -f "$file" ]]; then
@@ -365,9 +353,7 @@ jobs:
         with:
           subject-path: |
             dist/AirPack-*.zip
-            dist/AirPack-*.msix
             dist/AirPack-*.tar.gz
-            dist/AirPack-*.cer
       - name: Verify generated Linux manifest
         shell: bash
         run: |
@@ -392,8 +378,7 @@ jobs:
           cat > release-notes.md <<EOF
           ## 安装
 
-          - **Windows 11 右键菜单（MSIX）**：在管理员 PowerShell 中先将 \`AirPack-${VERSION}-windows-x64.cer\` 导入本地计算机的“受信任的人”，再运行 \`Add-AppxPackage AirPack-${VERSION}-windows-x64.msix\`。
-          - **Windows 便携版 / 自更新**：解压 \`AirPack-${VERSION}-windows-x64.zip\`；已安装的用户运行 \`airpack self-update check ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/latest/download/manifest.json\`。
+          - **Windows 便携版 / 自更新**：解压 \`AirPack-${VERSION}-windows-x64.zip\`；运行 \`airpack install\` 可复制到 \`%LOCALAPPDATA%\\Programs\\AirPack\` 并把右键命令（用 AirPack 打开、解压到...、解压到当前文件夹、解压到 “文件夹名”、测试归档）加入当前用户的“显示更多选项”菜单（也可只运行 \`airpack integrate\`）；已安装的用户运行 \`airpack self-update check ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/latest/download/manifest.json\`。
           - **Linux**：解压 \`AirPack-${VERSION}-linux-x64.tar.gz\`；自更新清单为 \`manifest-linux.json\`。
           - **校验**：每个文件附带 \`.sha256\` 与 minisign 签名 \`.minisig\`，更新时 AirPack 会自动校验签名。Windows 可执行文件未做 Authenticode 签名，SmartScreen 可能提示，Smart App Control 可能拦截；可用 \`gh attestation verify <文件> -R ${GITHUB_REPOSITORY}\` 核对构建来源。
           EOF

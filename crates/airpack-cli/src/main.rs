@@ -66,6 +66,7 @@ struct Args {
     yes: bool,
     technical: bool,
     subfolder: bool,
+    ask_folder: bool,
     volume: Option<u64>,
     dictionary: Option<u32>,
     solid: Option<u64>,
@@ -151,6 +152,7 @@ fn parse(args: &[String]) -> Result<Args, Error> {
                 "y" => a.yes = true,
                 "slt" => a.technical = true,
                 "sub" => a.subfolder = true,
+                "ask" => a.ask_folder = true,
                 "scrc" => {
                     let v = inline
                         .or_else(|| next(args, &mut i))
@@ -223,7 +225,8 @@ fn split_flag(rest: &str) -> (&str, Option<&str>) {
         None => {
             // Longest known switch first, so -mhe=on is not read as -m.
             for known in [
-                "mhe", "mmt", "scrc", "mx", "md", "ms", "bd", "slt", "sub", "t", "p", "o", "v", "y",
+                "mhe", "mmt", "scrc", "mx", "md", "ms", "bd", "slt", "sub", "ask", "t", "p", "o",
+                "v", "y",
             ] {
                 if let Some(v) = rest.strip_prefix(known) {
                     if v.is_empty() {
@@ -349,24 +352,47 @@ fn cmd_test(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
 }
 
 fn cmd_extract(a: &Args, ctl: &JobCtl, flatten: bool) -> Result<u8, Error> {
-    let (resolved, _volume) = resolve_input(need_archive(a)?)?;
+    let archive = need_archive(a)?;
+    let (resolved, _volume) = resolve_input(archive)?;
     let path = resolved.as_path();
-    // Without -o, extract next to the archive, as 7-Zip's "Extract Here" does.
-    let dest = match &a.out {
-        Some(dir) => dir.clone(),
-        None => {
-            let parent = path
+    // Without -o, extract next to the archive, as 7-Zip's "Extract Here" does. With -ask,
+    // show the Windows folder picker first.
+    let dest = if a.ask_folder {
+        if a.out.is_some() {
+            return Err(usage("-ask cannot be combined with -o"));
+        }
+        #[cfg(not(windows))]
+        {
+            return Err(Error::NotSupported(
+                "-ask requires the Windows folder dialog".into(),
+            ));
+        }
+        #[cfg(windows)]
+        {
+            let parent = archive
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or_else(|| Path::new("."));
+            let chosen = choose_folder("选择解压到的文件夹", parent).ok_or(Error::Cancelled)?;
             if a.subfolder {
-                let stem = path
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "archive".into());
-                parent.join(stem)
+                chosen.join(airpack_shell::archive_stem(archive))
             } else {
-                parent.to_path_buf()
+                chosen
+            }
+        }
+    } else {
+        match &a.out {
+            Some(dir) => dir.clone(),
+            None => {
+                let parent = archive
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("."));
+                if a.subfolder {
+                    parent.join(airpack_shell::archive_stem(archive))
+                } else {
+                    parent.to_path_buf()
+                }
             }
         }
     };
@@ -906,6 +932,7 @@ Switches:
   -mhe=on       Encrypt file names (7z)
   -o{{dir}}       Output directory for extraction (default: next to the archive)
   -sub          Extract into a folder named after the archive
+  -ask          Extract into a folder chosen in a Windows folder dialog
   -v{{size}}     Create split volumes (e.g. -v650m); read them from the .001 part
   -scrc{{alg}}   Checksum for h: crc32, md5, sha1, sha256 (default), sha384, sha512
   -y            Overwrite existing files
@@ -919,28 +946,95 @@ Exit status: 0 ok, 1 warnings, 2 fatal, 7 usage, 255 cancelled.",
 }
 
 #[cfg(windows)]
-mod shell {
-    //! Per-user context-menu verbs, written under HKCU\Software\Classes.
-    //! Windows 11 shows these under "Show more options"; a top-level menu needs a packaged
-    //! IExplorerCommand, which is a separate piece of work.
+fn choose_folder(title: &str, initial: &Path) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree,
+        CoUninitialize,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        BFFM_INITIALIZED, BFFM_SETSELECTIONW, BIF_EDITBOX, BIF_NEWDIALOGSTYLE,
+        BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW, SHGetPathFromIDListW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
 
-    use std::ffi::OsStr;
+    unsafe extern "system" fn initial_folder(
+        hwnd: HWND,
+        message: u32,
+        _wparam: isize,
+        lparam: isize,
+    ) -> i32 {
+        if message == BFFM_INITIALIZED {
+            unsafe { SendMessageW(hwnd, BFFM_SETSELECTIONW, 1, lparam) };
+        }
+        0
+    }
+    fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
+        text.encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    let title = wide(std::ffi::OsStr::new(title));
+    let initial = wide(initial.as_os_str());
+    let mut display = [0u16; 260];
+    let hr = unsafe {
+        CoInitializeEx(
+            std::ptr::null(),
+            (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+        )
+    };
+    let initialized = hr >= 0;
+    let info = BROWSEINFOW {
+        hwndOwner: std::ptr::null_mut(),
+        pidlRoot: std::ptr::null_mut(),
+        pszDisplayName: display.as_mut_ptr(),
+        lpszTitle: title.as_ptr(),
+        ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX,
+        lpfn: Some(initial_folder),
+        lParam: initial.as_ptr() as isize,
+        iImage: 0,
+    };
+    let pidl = unsafe { SHBrowseForFolderW(&info) };
+    let result = if pidl.is_null() {
+        None
+    } else {
+        let mut path = [0u16; 4096];
+        let ok = unsafe { SHGetPathFromIDListW(pidl, path.as_mut_ptr()) };
+        unsafe { CoTaskMemFree(pidl.cast()) };
+        if ok != 0 {
+            let len = path.iter().position(|&c| c == 0).unwrap_or(0);
+            Some(PathBuf::from(String::from_utf16_lossy(&path[..len])))
+        } else {
+            None
+        }
+    };
+    if initialized {
+        unsafe { CoUninitialize() };
+    }
+    result
+}
+
+#[cfg(windows)]
+mod shell {
+    //! Per-user classic Explorer context-menu commands. `airpack integrate` registers the
+    //! `IExplorerCommand` classes in `airpack_shell.dll` under HKCU with
+    //! `ExplorerCommandHandler` values on each archive extension and on folders; Windows 11
+    //! shows them under "Show more options". No package identity, MSIX or certificate is used.
+
+    use std::io;
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
     use std::ptr::null_mut;
 
+    use airpack_shell::{ARCHIVE_EXTENSIONS, COMMANDS, CommandSpec, Scope, clsid_text};
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
         RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW,
     };
 
-    const ARCHIVE_EXTENSIONS: &[&str] = &[
-        "7z", "zip", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "tbz", "xz", "txz", "zst", "tzst",
-    ];
-
     fn wide(s: &str) -> Vec<u16> {
-        OsStr::new(s)
+        std::ffi::OsStr::new(s)
             .encode_wide()
             .chain(std::iter::once(0))
             .collect()
@@ -953,7 +1047,7 @@ mod shell {
         (cli, gui)
     }
 
-    fn set_string(key_path: &str, name: &str, value: &str) -> std::io::Result<()> {
+    fn set_string(key_path: &str, name: &str, value: &str) -> io::Result<()> {
         let sub = wide(key_path);
         let mut key: HKEY = null_mut();
         let status = unsafe {
@@ -970,7 +1064,7 @@ mod shell {
             )
         };
         if status != ERROR_SUCCESS {
-            return Err(std::io::Error::from_raw_os_error(status as i32));
+            return Err(io::Error::from_raw_os_error(status as i32));
         }
         let name_w = wide(name);
         let data = wide(value);
@@ -986,7 +1080,7 @@ mod shell {
         };
         unsafe { RegCloseKey(key) };
         if status != ERROR_SUCCESS {
-            return Err(std::io::Error::from_raw_os_error(status as i32));
+            return Err(io::Error::from_raw_os_error(status as i32));
         }
         Ok(())
     }
@@ -996,76 +1090,23 @@ mod shell {
         unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, sub.as_ptr()) };
     }
 
-    fn add_verb(
-        classes: &str,
-        verb: &str,
-        title: &str,
-        command: &str,
-        icon: &Path,
-    ) -> std::io::Result<()> {
-        let key = format!("{classes}\\shell\\{verb}");
-        set_string(&key, "", title)?;
-        set_string(&key, "Icon", &icon.display().to_string())?;
-        set_string(&format!("{key}\\command"), "", command)
+    fn register_clsid(spec: &CommandSpec, dll: &Path) -> io::Result<()> {
+        let key = format!("Software\\Classes\\CLSID\\{}", clsid_text(spec.guid));
+        let inproc = format!("{key}\\InprocServer32");
+        set_string(&key, "", spec.title)?;
+        set_string(&inproc, "", &dll.display().to_string())?;
+        set_string(&inproc, "ThreadingModel", "Apartment")
     }
 
-    fn remove_verb(classes: &str, verb: &str) {
-        delete_tree(&format!("{classes}\\shell\\{verb}"));
+    fn set_verb(base: &str, spec: &CommandSpec, clsid: &str, gui: &Path) -> io::Result<()> {
+        let key = format!("{base}\\shell\\{}", spec.verb);
+        set_string(&key, "", spec.title)?;
+        set_string(&key, "ExplorerCommandHandler", clsid)?;
+        set_string(&key, "CommandStateSync", "")?;
+        set_string(&key, "Icon", &gui.display().to_string())
     }
 
-    pub fn integrate() -> std::io::Result<()> {
-        let (cli, gui) = exe_paths();
-        let cli = cli.display().to_string();
-        let gui = gui.display().to_string();
-        for ext in ARCHIVE_EXTENSIONS {
-            let classes = format!("Software\\Classes\\SystemFileAssociations\\.{ext}");
-            add_verb(
-                &classes,
-                "AirPack.Open",
-                "用 AirPack 打开",
-                &format!("\"{gui}\" \"%1\""),
-                &exe_paths().1,
-            )?;
-            add_verb(
-                &classes,
-                "AirPack.ExtractHere",
-                "解压到此处",
-                &format!("\"{cli}\" x \"%1\""),
-                &exe_paths().1,
-            )?;
-            add_verb(
-                &classes,
-                "AirPack.ExtractTo",
-                "解压到同名文件夹",
-                &format!("\"{cli}\" x \"%1\" -sub"),
-                &exe_paths().1,
-            )?;
-            add_verb(
-                &classes,
-                "AirPack.Test",
-                "测试归档",
-                &format!("\"{cli}\" t \"%1\""),
-                &exe_paths().1,
-            )?;
-        }
-        add_verb(
-            "Software\\Classes\\Directory",
-            "AirPack.Add7z",
-            "添加到 7z 归档",
-            &format!("\"{cli}\" a \"%1.7z\" \"%1\""),
-            &exe_paths().1,
-        )?;
-        add_verb(
-            "Software\\Classes\\Directory",
-            "AirPack.AddZip",
-            "添加到 zip 归档",
-            &format!("\"{cli}\" a \"%1.zip\" \"%1\""),
-            &exe_paths().1,
-        )?;
-        Ok(())
-    }
-
-    pub fn unintegrate() -> std::io::Result<()> {
+    fn remove_legacy() {
         for ext in ARCHIVE_EXTENSIONS {
             let classes = format!("Software\\Classes\\SystemFileAssociations\\.{ext}");
             for verb in [
@@ -1074,11 +1115,56 @@ mod shell {
                 "AirPack.ExtractTo",
                 "AirPack.Test",
             ] {
-                remove_verb(&classes, verb);
+                delete_tree(&format!("{classes}\\shell\\{verb}"));
             }
         }
-        remove_verb("Software\\Classes\\Directory", "AirPack.Add7z");
-        remove_verb("Software\\Classes\\Directory", "AirPack.AddZip");
+        for verb in ["AirPack.Add7z", "AirPack.AddZip"] {
+            delete_tree(&format!("Software\\Classes\\Directory\\shell\\{verb}"));
+        }
+    }
+
+    pub fn integrate() -> io::Result<()> {
+        let (cli, gui) = exe_paths();
+        let dll = cli.with_file_name("airpack_shell.dll");
+        remove_legacy();
+        for spec in COMMANDS {
+            let clsid = clsid_text(spec.guid);
+            register_clsid(spec, &dll)?;
+            match spec.scope {
+                Scope::Archive => {
+                    for ext in ARCHIVE_EXTENSIONS {
+                        let classes = format!("Software\\Classes\\SystemFileAssociations\\.{ext}");
+                        set_verb(&classes, spec, &clsid, &gui)?;
+                    }
+                }
+                Scope::Directory => set_verb("Software\\Classes\\Directory", spec, &clsid, &gui)?,
+            }
+        }
+        Ok(())
+    }
+
+    pub fn unintegrate() -> io::Result<()> {
+        for spec in COMMANDS {
+            match spec.scope {
+                Scope::Archive => {
+                    for ext in ARCHIVE_EXTENSIONS {
+                        let classes = format!("Software\\Classes\\SystemFileAssociations\\.{ext}");
+                        delete_tree(&format!("{classes}\\shell\\{}", spec.verb));
+                    }
+                }
+                Scope::Directory => {
+                    delete_tree(&format!(
+                        "Software\\Classes\\Directory\\shell\\{}",
+                        spec.verb
+                    ));
+                }
+            }
+            delete_tree(&format!(
+                "Software\\Classes\\CLSID\\{}",
+                clsid_text(spec.guid)
+            ));
+        }
+        remove_legacy();
         Ok(())
     }
 }

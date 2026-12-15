@@ -1,4 +1,4 @@
-# Updates the workspace version, Cargo.lock and the MSIX manifest for a release build.
+# Updates the workspace version and Cargo.lock for a release build.
 # Usage: pwsh -NoProfile -File scripts/set-version.ps1 -Version 2026.1215.1
 param(
     [Parameter(Mandatory = $true)]
@@ -48,14 +48,4 @@ if ($lockRegex.Matches($lock).Count -ne 5) {
 $lock = $lockRegex.Replace($lock, { param($m) $m.Groups[1].Value + $Version + $m.Groups[2].Value })
 [System.IO.File]::WriteAllText($lockPath, $lock, $utf8)
 
-$manifestPath = Join-Path $repo "crates/airpack-shell/packaging/AppxManifest.xml"
-$manifest = [System.IO.File]::ReadAllText($manifestPath)
-$manifestPattern = '(<Identity\b[^>]*\bVersion=")[^"]+(")'
-$manifestRegex = [regex]::new($manifestPattern)
-if ($manifestRegex.Matches($manifest).Count -ne 1) {
-    throw "could not find Identity Version in $manifestPath"
-}
-$manifest = $manifestRegex.Replace($manifest, { param($m) $m.Groups[1].Value + "$Version.0" + $m.Groups[2].Value }, 1)
-[System.IO.File]::WriteAllText($manifestPath, $manifest, $utf8)
-
-Write-Host "Set version to $Version (MSIX $Version.0)"
+Write-Host "Set version to $Version"

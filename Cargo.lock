@@ -174,6 +174,7 @@ name = "airpack-cli"
 version = "2026.1215.1"
 dependencies = [
  "airpack-core",
+ "airpack-shell",
  "minisign",
  "minisign-verify",
  "serde",

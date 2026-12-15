@@ -1,6 +1,6 @@
 [package]
 name = "airpack-shell"
-description = "Windows 11 Explorer context-menu commands for AirPack"
+description = "Classic Windows Explorer context-menu commands for AirPack"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,10 +11,6 @@ publish.workspace = true
 name = "airpack_shell"
 path = "src/lib.rs"
 crate-type = ["cdylib", "rlib"]
-
-[[bin]]
-name = "airpack-shell-probe"
-path = "src/bin/probe.rs"
 
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.62"

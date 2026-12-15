@@ -15,7 +15,7 @@
 ```
 
 - `url` 可以是绝对 URL/路径，也可以相对于清单的位置（清单为 URL 时相对于清单 URL 的目录）。
-- 更新包是 zip，根目录下放 `airpack.exe`、`airpack-app.exe`，可选 `airpack_shell.dll`（Linux 为 `airpack`、`airpack-app`）；其它文件（例如许可文件）会被忽略。
+- 更新包是 zip，根目录下放 `airpack.exe`、`airpack-app.exe`、`airpack_shell.dll`（Linux 为 `airpack`、`airpack-app`）；其它文件（例如许可文件）会被忽略。
 - 更新包旁边必须有 minisign 签名 `<zip 文件名>.minisig`（URL 清单从 `<url>.minisig` 下载，本地清单读取同目录文件）。签名的 trusted comment 为 `file:<zip 文件名> version:<version>`；`apply` 会用内置公钥校验签名、核对文件名为清单 `url` 的文件名、版本等于清单 `version`，并校验 `sha256`，任何一项不通过都不会写入文件。
 - 只接受这几个固定文件名；`sha256` 必须匹配，否则不写入任何文件。
 - 默认替换当前程序所在目录；`-o` 可指定其他目录。Windows 上若程序正在运行，会写出 `.new` 文件和
@@ -27,8 +27,7 @@
 
 `.github/workflows/release.yml` 在推送 `v*` 标签或手动触发时发布：
 
-- Windows：`AirPack-<版本>-windows-x64.zip` 与 `manifest.json`，另有 `AirPack-<版本>-windows-x64.msix`
-  及其自签名证书 `.cer`（证书需导入本地计算机的“受信任的人”，见 README）；
+- Windows：`AirPack-<版本>-windows-x64.zip` 与 `manifest.json`；
 - Linux：`AirPack-<版本>-linux-x64.zip`、`AirPack-<版本>-linux-x64.tar.gz` 与 `manifest-linux.json`；
 - 所有资产的 `SHA256SUMS.txt`，以及每个文件各自的 `.sha256` 与 minisign `.minisig`；
 - GitHub 构建证明（`gh attestation verify <文件> -R gemic644/AirPack`）。

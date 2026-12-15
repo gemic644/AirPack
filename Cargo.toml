@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 airpack-core = { path = "crates/airpack-core" }
+airpack-shell = { path = "crates/airpack-shell" }
 base64 = "0.22"
 minisign = { version = "0.7.9", default-features = false }
 minisign-verify = "0.2.5"
