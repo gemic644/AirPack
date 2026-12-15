@@ -292,26 +292,20 @@ fn validate_options(
     solid_block: Option<u64>,
     threads: Option<u32>,
 ) -> Result<()> {
-    if let Some(d) = dictionary {
-        if !(4096..=(1 << 30)).contains(&d) {
-            return Err(Error::NotSupported(
-                "dictionary must be between 4 KiB and 1 GiB".into(),
-            ));
-        }
+    if dictionary.is_some_and(|d| !(4096..=(1 << 30)).contains(&d)) {
+        return Err(Error::NotSupported(
+            "dictionary must be between 4 KiB and 1 GiB".into(),
+        ));
     }
-    if let Some(s) = solid_block {
-        if s > (16u64 << 30) {
-            return Err(Error::NotSupported(
-                "solid block must be at most 16 GiB".into(),
-            ));
-        }
+    if solid_block.is_some_and(|s| s > (16u64 << 30)) {
+        return Err(Error::NotSupported(
+            "solid block must be at most 16 GiB".into(),
+        ));
     }
-    if let Some(t) = threads {
-        if !(1..=256).contains(&t) {
-            return Err(Error::NotSupported(
-                "threads must be between 1 and 256".into(),
-            ));
-        }
+    if threads.is_some_and(|t| !(1..=256).contains(&t)) {
+        return Err(Error::NotSupported(
+            "threads must be between 1 and 256".into(),
+        ));
     }
     Ok(())
 }
