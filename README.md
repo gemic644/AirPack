@@ -14,6 +14,7 @@
 | 分卷 | 创建 `name.7z.001` 等分卷；读取时给 `.001` 即自动合并 |
 | 自解压 | 把任意归档追加到程序副本后生成 `setup.exe`；双击后自动解压到程序旁的文件夹 |
 | 系统集成 | Windows 每用户右键菜单（打开、解压到此处、解压到同名文件夹、测试、添加到 7z/zip）；Linux 桌面项与 Nautilus 脚本 |
+| Windows 11 一级菜单 | `IExplorerCommand` COM DLL + MSIX 包（`crates/airpack-shell/packaging`），需在 Windows 上用 SDK 构建并签名 |
 | 加密 | 7z 使用 AES-256（密钥拉伸 2^19 轮，可选加密文件名）；zip 使用 AES-256（WinZip AE-2） |
 | 完整性 | `t` 读取每个条目并校验 CRC；RAR 由读取库校验 CRC32/BLAKE2sp |
 | 校验和 | `h` 支持 CRC-32、MD5、SHA-1、SHA-256（默认）、SHA-384、SHA-512 |
@@ -43,6 +44,10 @@ cargo build --release --target x86_64-pc-windows-gnu -p airpack-cli -p airpack-a
 ```
 
 产物是 `airpack.exe` 与 `airpack-app.exe`（约 2.9 MB 与 7.1 MB）。
+
+Windows 11 一级右键菜单需要额外的 COM DLL 与 MSIX 包，构建和安装步骤见
+`crates/airpack-shell/packaging/README.md`。该包必须在 Windows 11 上用 Windows SDK 构建并签名；
+Wine 不支持 MSIX 激活，因此这部分只能在 Windows 上验收。
 
 ## 命令行
 
@@ -158,6 +163,7 @@ crates/
   airpack-core/   归档引擎：格式后端、安全层、任务与进度、原子更新
   airpack-cli/    命令行（airpack）
   airpack-app/    CPUI 桌面界面（airpack-app）
+  airpack-shell/  Windows 11 右键菜单 COM 服务器与 MSIX 打包
 docs/
   research-and-plan.md   立项调研与规划
 ```

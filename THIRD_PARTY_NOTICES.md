@@ -19,6 +19,7 @@ apply to their own code.
 | cab (and lzxd) | MIT; lzxd MIT | Windows cabinet read-only |
 | sha2, crc32fast, thiserror | MIT OR Apache-2.0 | Hashing and errors |
 | windows-sys | MIT OR Apache-2.0 | Windows file replacement |
+| windows, windows-core | MIT OR Apache-2.0 | IExplorerCommand COM server |
 
 ## Test fixtures
 
