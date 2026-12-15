@@ -926,7 +926,7 @@ mod shell {
 
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::ptr::null_mut;
 
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
@@ -1001,7 +1001,7 @@ mod shell {
         verb: &str,
         title: &str,
         command: &str,
-        icon: &PathBuf,
+        icon: &Path,
     ) -> std::io::Result<()> {
         let key = format!("{classes}\\shell\\{verb}");
         set_string(&key, "", title)?;
