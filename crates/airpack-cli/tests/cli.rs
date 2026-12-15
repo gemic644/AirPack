@@ -121,3 +121,42 @@ fn list_and_test_a_plain_archive() {
     ok(airpack().current_dir(root).args(["t", "a.zip"]));
     let _ = Path::new(".");
 }
+
+#[test]
+fn checksum_algorithms() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("file.txt"), b"hello\n").unwrap();
+    let cases = [
+        ("-scrcCRC32", "363a3020"),
+        ("-scrcMD5", "b1946ac92492d2347c6235b4d2611184"),
+        ("-scrcSHA1", "f572d396fae9206628714fb2ce00f72e94f2258f"),
+        (
+            "-scrcSHA256",
+            "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
+        ),
+        (
+            "-scrcSHA384",
+            "1d0f284efe3edea4b9ca3bd514fa134b17eae361ccc7a1eefeff801b9bd6604e01f21f6bf249ef030599f0c218f2ba8c",
+        ),
+        (
+            "-scrcSHA512",
+            "e7c22b994c59d9cf2b48e549b1e24666636045930d3da7c1acb299d1c3b7f931f94aae41edda2c2b207a36e10f8bcb8d45223e54878f5b316e7ce3b6bc019629",
+        ),
+        ("-scrc=md5", "b1946ac92492d2347c6235b4d2611184"),
+    ];
+    for (flag, expected) in cases {
+        let out = airpack()
+            .current_dir(root)
+            .args(["h", "file.txt", flag])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{flag}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.starts_with(expected), "{flag}: {stdout}");
+    }
+}

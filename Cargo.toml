@@ -21,6 +21,8 @@ liblzma = { version = "0.4.9", features = ["parallel"] }
 zstd = "0.14.3"
 rar-reader = "0.1.0"
 sha2 = "0.11.3"
+sha1 = "0.11"
+md-5 = "0.11"
 crc32fast = "1.4"
 thiserror = "2"
 tempfile = "3"

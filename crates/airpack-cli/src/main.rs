@@ -64,6 +64,7 @@ struct Args {
     technical: bool,
     subfolder: bool,
     volume: Option<u64>,
+    checksum: checksum::Algorithm,
     limits: Limits,
     help: bool,
 }
@@ -85,6 +86,10 @@ fn run(args: &[String]) -> Result<u8, Error> {
         "rn" | "rename" => cmd_rename(&parsed, &ctl),
         "h" | "hash" => cmd_hash(&parsed, &ctl),
         "i" | "info" => cmd_info(),
+        "version" => {
+            println!("AirPack {}", env!("CARGO_PKG_VERSION"));
+            Ok(EXIT_OK)
+        }
         "integrate" => cmd_integrate(),
         "unintegrate" => cmd_unintegrate(),
         other => {
@@ -136,6 +141,16 @@ fn parse(args: &[String]) -> Result<Args, Error> {
                 "y" => a.yes = true,
                 "slt" => a.technical = true,
                 "sub" => a.subfolder = true,
+                "scrc" => {
+                    let v = inline
+                        .or_else(|| next(args, &mut i))
+                        .ok_or_else(|| usage("-scrc needs an algorithm"))?;
+                    a.checksum = checksum::Algorithm::parse(v).ok_or_else(|| {
+                        usage(
+                            "unknown checksum algorithm (crc32, md5, sha1, sha256, sha384, sha512)",
+                        )
+                    })?;
+                }
                 "v" => {
                     let v = inline
                         .or_else(|| next(args, &mut i))
@@ -170,13 +185,13 @@ fn split_flag(rest: &str) -> (&str, Option<&str>) {
         None => {
             // Longest known switch first, so -mhe=on is not read as -m.
             for known in [
-                "mhe", "mmt", "mx", "bd", "slt", "sub", "t", "p", "o", "v", "y",
+                "scrc", "mhe", "mmt", "mx", "bd", "slt", "sub", "t", "p", "o", "v", "y",
             ] {
                 if let Some(v) = rest.strip_prefix(known) {
                     if v.is_empty() {
                         return (known, None);
                     }
-                    if matches!(known, "mx" | "p" | "o" | "t" | "v") {
+                    if matches!(known, "mx" | "p" | "o" | "t" | "v" | "scrc") {
                         return (known, Some(v));
                     }
                 }
@@ -667,7 +682,7 @@ fn cmd_rename(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
 }
 
 fn cmd_hash(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
-    let algorithm = checksum::Algorithm::Sha256;
+    let algorithm = a.checksum;
     let files: Vec<PathBuf> = if a.files.is_empty() {
         a.archive.iter().cloned().collect()
     } else {
@@ -747,6 +762,7 @@ Commands:
   rn, rename   Rename an entry
   h, hash      Print SHA-256 of files
   i, info      Show supported formats
+  version      Print the version
   integrate    Add context-menu entries and file associations for the current user
   unintegrate  Remove them
 
@@ -758,6 +774,7 @@ Switches:
   -o{{dir}}       Output directory for extraction (default: next to the archive)
   -sub          Extract into a folder named after the archive
   -v{{size}}     Create split volumes (e.g. -v650m); read them from the .001 part
+  -scrc{{alg}}   Checksum for h: crc32, md5, sha1, sha256 (default), sha384, sha512
   -y            Overwrite existing files
   -slt          Technical listing
   -bd           No progress (accepted, progress is off by default)

@@ -15,6 +15,7 @@
 | 系统集成 | Windows 每用户右键菜单（打开、解压到此处、解压到同名文件夹、测试、添加到 7z/zip）；Linux 桌面项与 Nautilus 脚本 |
 | 加密 | 7z 使用 AES-256（密钥拉伸 2^19 轮，可选加密文件名）；zip 使用 AES-256（WinZip AE-2） |
 | 完整性 | `t` 读取每个条目并校验 CRC；RAR 由读取库校验 CRC32/BLAKE2sp |
+| 校验和 | `h` 支持 CRC-32、MD5、SHA-1、SHA-256（默认）、SHA-384、SHA-512 |
 | 安全 | 条目路径校验、禁止符号链接穿越、解压限额、原子替换、写后核对 |
 | 界面 | 打开/浏览归档、筛选、排序、进入目录、解压、新建、追加、删除、重命名、进度与取消、深色模式 |
 | 命令行 | 7-Zip 风格的 `l`/`t`/`x`/`e`/`a`/`u`/`d`/`rn`/`h`，以及 `-t`/`-mx`/`-p`/`-mhe`/`-o`/`-y`/`-slt` |
@@ -64,7 +65,8 @@ airpack rn backup.7z old.txt new.txt
 airpack a private.7z src -psecret -mhe=on   # -mhe 只对 7z 有效
 
 # 校验和
-airpack h file.bin
+airpack h file.bin                    # SHA-256
+airpack h file.bin -scrcSHA1          # CRC-32、MD5、SHA-1、SHA-384、SHA-512 亦可
 
 # 分卷：创建 650 MB 一个分卷；读取时给第一个分卷
 airpack a backup.7z src -v650m
