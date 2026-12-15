@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 airpack-core.workspace = true
 cpui = "=0.3.0"
+tempfile.workspace = true
 
 [dev-dependencies]
 cpui-test = "=0.3.0"

@@ -160,3 +160,46 @@ fn checksum_algorithms() {
         assert!(stdout.starts_with(expected), "{flag}: {stdout}");
     }
 }
+
+#[test]
+fn sfx_builds_and_reads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/a.txt"), b"alpha\n").unwrap();
+    let stub = root.join("stub.bin");
+    fs::write(&stub, b"MZ-fake-stub").unwrap();
+    ok(airpack()
+        .current_dir(root)
+        .args(["a", "payload.7z", "src", "-mx=1"]));
+    ok(airpack()
+        .current_dir(root)
+        .env("AIRPACK_SFX_STUB", &stub)
+        .args(["sfx", "setup.exe", "payload.7z"]));
+
+    let out = airpack()
+        .current_dir(root)
+        .args(["l", "setup.exe"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("src/a.txt"));
+    ok(airpack().current_dir(root).args(["t", "setup.exe"]));
+    ok(airpack()
+        .current_dir(root)
+        .args(["x", "setup.exe", "-oout"]));
+    assert_eq!(fs::read(root.join("out/src/a.txt")).unwrap(), b"alpha\n");
+
+    fs::write(root.join("new.txt"), b"new\n").unwrap();
+    let failed = airpack()
+        .current_dir(root)
+        .args(["a", "setup.exe", "new.txt"])
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("SFX"));
+}

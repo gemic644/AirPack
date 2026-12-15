@@ -107,6 +107,9 @@ pub struct AirPack {
     add: AddState,
     rename_input: String,
     delete_pending: bool,
+    sfx_checked: bool,
+    sfx_temp: Option<tempfile::TempPath>,
+    sfx_dest: Option<PathBuf>,
     start: Option<PathBuf>,
     job_fraction: f32,
 }
@@ -128,6 +131,9 @@ impl AirPack {
             add: AddState::default(),
             rename_input: String::new(),
             delete_pending: false,
+            sfx_checked: false,
+            sfx_temp: None,
+            sfx_dest: None,
             start,
             job_fraction: 0.0,
         }
@@ -184,16 +190,21 @@ impl AirPack {
                     self.error = Some(e.to_string());
                 }
             },
-            jobs::JobDone::Extracted(result) => match result {
-                Ok(r) => {
-                    self.toast = Some((
-                        format!("解压完成：{} 个文件，{}", r.files, size_text(r.bytes)),
-                        true,
-                    ));
+            jobs::JobDone::Extracted(result) => {
+                let sfx_dest = self.sfx_dest.take();
+                self.sfx_temp = None;
+                match result {
+                    Ok(r) => {
+                        let message = match sfx_dest {
+                            Some(dest) => format!("已解压到 {}", dest.display()),
+                            None => format!("解压完成：{} 个文件，{}", r.files, size_text(r.bytes)),
+                        };
+                        self.toast = Some((message, true));
+                    }
+                    Err(Error::Cancelled) => self.toast = Some(("已取消".into(), true)),
+                    Err(e) => self.error = Some(e.to_string()),
                 }
-                Err(Error::Cancelled) => self.toast = Some(("已取消".into(), true)),
-                Err(e) => self.error = Some(e.to_string()),
-            },
+            }
             jobs::JobDone::Created {
                 path,
                 password,
@@ -332,6 +343,40 @@ impl AirPack {
             (bytes, files),
             waker,
         ));
+    }
+
+    /// If this executable carries an appended archive, extract it next to itself.
+    fn start_sfx(&mut self, waker: Waker) {
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        match airpack_core::sfx::read_payload(&exe) {
+            Ok(Some(payload)) => match airpack_core::sfx::payload_to_temp(&exe, payload) {
+                Ok(temp) => {
+                    let dest = airpack_core::sfx::extraction_dir(&exe);
+                    let options = ExtractOptions {
+                        overwrite: Overwrite::Skip,
+                        limits: Limits::default(),
+                        selection: Selection::All,
+                        password: None,
+                        flatten: false,
+                    };
+                    self.job = Some(jobs::spawn_extract(
+                        temp.to_path_buf(),
+                        dest.clone(),
+                        options,
+                        "自解压".into(),
+                        (0, 0),
+                        waker,
+                    ));
+                    self.sfx_temp = Some(temp);
+                    self.sfx_dest = Some(dest);
+                }
+                Err(e) => self.error = Some(e.to_string()),
+            },
+            Ok(None) => {}
+            Err(e) => self.error = Some(e.to_string()),
+        }
     }
 
     fn start_update(&mut self, changes: Vec<Change>, waker: Waker) {
@@ -596,7 +641,7 @@ impl AirPack {
                 Screen::Empty => {
                     ui.heading("打开归档，或把文件拖进窗口");
                     ui.text(
-                        "支持 7z、zip、tar、tar.gz、tar.bz2、tar.xz、tar.zst、gz、bz2、xz、zst",
+                        "支持 7z、zip、rar、iso、cab、tar、tar.gz、tar.bz2、tar.xz、tar.zst、gz、bz2、xz、zst",
                     )
                     .muted();
                     if ui
@@ -1029,6 +1074,10 @@ impl AirPack {
 impl App for AirPack {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let waker = ui.waker();
+        if !self.sfx_checked {
+            self.sfx_checked = true;
+            self.start_sfx(waker.clone());
+        }
         self.poll_job(waker.clone());
         self.poll_dialogs(ui, &waker);
 

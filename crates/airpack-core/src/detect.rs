@@ -1,7 +1,7 @@
 //! Format detection: by magic bytes first, by file name second.
 
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use crate::model::FormatId;
@@ -38,6 +38,17 @@ pub fn detect(path: &Path) -> std::io::Result<Detected> {
     }
     if head.len() >= 512 && is_tar_header(head) {
         return Ok(Detected::Known(FormatId::Tar));
+    }
+    // ISO 9660: "CD001" starts the primary volume descriptor in sector 16.
+    if file.seek(SeekFrom::Start(0x8000)).is_ok() {
+        let mut sector = [0u8; 7];
+        if read_up_to(&mut file, &mut sector)
+            .map(|n| n == 7)
+            .unwrap_or(false)
+            && &sector[1..6] == b"CD001"
+        {
+            return Ok(Detected::Known(FormatId::Iso));
+        }
     }
     Ok(by_suffix(path).map_or(Detected::Unknown, Detected::Known))
 }
@@ -78,6 +89,9 @@ pub fn by_magic(head: &[u8]) -> Option<FormatId> {
     if head.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) {
         return Some(FormatId::Zstd);
     }
+    if head.starts_with(b"MSCF") {
+        return Some(FormatId::Cab);
+    }
     None
 }
 
@@ -105,7 +119,7 @@ pub fn is_tar_header(block: &[u8]) -> bool {
 /// Suffix-based detection, longest suffixes first.
 pub fn by_suffix(path: &Path) -> Option<FormatId> {
     let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
-    let table: [(&str, FormatId); 16] = [
+    let table: [(&str, FormatId); 18] = [
         (".tar.gz", FormatId::TarGz),
         (".tgz", FormatId::TarGz),
         (".tar.bz2", FormatId::TarBz2),
@@ -122,6 +136,8 @@ pub fn by_suffix(path: &Path) -> Option<FormatId> {
         (".bz2", FormatId::Bz2),
         (".xz", FormatId::Xz),
         (".zst", FormatId::Zstd),
+        (".iso", FormatId::Iso),
+        (".cab", FormatId::Cab),
     ];
     table
         .iter()

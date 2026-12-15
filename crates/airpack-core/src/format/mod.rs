@@ -3,6 +3,8 @@
 //! Every function takes a [`JobCtl`] and the [`Limits`] so that front ends cannot forget
 //! cancellation or size limits.
 
+mod cab_fmt;
+mod iso_fmt;
 mod rar_fmt;
 mod sevenz_fmt;
 mod single;
@@ -140,6 +142,11 @@ pub struct CreateOptions {
 
 /// Detects the format of an archive.
 pub fn detect_format(path: &Path) -> Result<FormatId> {
+    if crate::sfx::read_payload(path)?.is_some() {
+        return Err(Error::NotSupported(
+            "SFX archives are read-only; extract them instead".into(),
+        ));
+    }
     let found = match detect::detect(path).map_err(|e| Error::io(path, e))? {
         Detected::Known(f) => f,
         Detected::Rar => return Ok(FormatId::Rar),
@@ -158,6 +165,10 @@ pub fn detect_format(path: &Path) -> Result<FormatId> {
 
 /// Lists an archive's entries.
 pub fn list(path: &Path, options: &OpenOptions) -> Result<ArchiveInfo> {
+    if let Some(payload) = crate::sfx::read_payload(path)? {
+        let temp = crate::sfx::payload_to_temp(path, payload)?;
+        return list(&temp, options);
+    }
     let format = detect_format(path)?;
     let info = match format {
         FormatId::Zip => zip_fmt::list(path, options)?,
@@ -169,6 +180,8 @@ pub fn list(path: &Path, options: &OpenOptions) -> Result<ArchiveInfo> {
         | FormatId::TarZstd => tar_fmt::list(path, format)?,
         FormatId::Gz | FormatId::Bz2 | FormatId::Xz | FormatId::Zstd => single::list(path, format)?,
         FormatId::Rar => rar_fmt::list(path, options)?,
+        FormatId::Iso => iso_fmt::list(path)?,
+        FormatId::Cab => cab_fmt::list(path)?,
     };
     Ok(info)
 }
@@ -180,6 +193,10 @@ pub fn extract(
     options: &ExtractOptions,
     ctl: &JobCtl,
 ) -> Result<ExtractReport> {
+    if let Some(payload) = crate::sfx::read_payload(path)? {
+        let temp = crate::sfx::payload_to_temp(path, payload)?;
+        return extract(&temp, dest, options, ctl);
+    }
     let format = detect_format(path)?;
     if options.selection.is_empty() {
         return Ok(ExtractReport::default());
@@ -196,6 +213,8 @@ pub fn extract(
             single::extract(path, format, dest, options, ctl)
         }
         FormatId::Rar => rar_fmt::extract(path, dest, options, ctl),
+        FormatId::Iso => iso_fmt::extract(path, dest, options, ctl),
+        FormatId::Cab => cab_fmt::extract(path, dest, options, ctl),
     }
 }
 
@@ -206,6 +225,10 @@ pub fn test(
     limits: Limits,
     ctl: &JobCtl,
 ) -> Result<TestReport> {
+    if let Some(payload) = crate::sfx::read_payload(path)? {
+        let temp = crate::sfx::payload_to_temp(path, payload)?;
+        return test(&temp, options, limits, ctl);
+    }
     let format = detect_format(path)?;
     match format {
         FormatId::Zip => zip_fmt::test(path, options, limits, ctl),
@@ -219,6 +242,8 @@ pub fn test(
             single::test(path, format, limits, ctl)
         }
         FormatId::Rar => rar_fmt::test(path, options, limits, ctl),
+        FormatId::Iso => iso_fmt::test(path, limits, ctl),
+        FormatId::Cab => cab_fmt::test(path, limits, ctl),
     }
 }
 

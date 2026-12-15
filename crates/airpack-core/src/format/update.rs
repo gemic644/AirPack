@@ -134,6 +134,11 @@ pub fn update(
     if changes.is_empty() {
         return Err(Error::NotSupported("no changes".into()));
     }
+    if crate::sfx::read_payload(dest)?.is_some() {
+        return Err(Error::NotSupported(
+            "SFX archives are read-only; extract them instead".into(),
+        ));
+    }
     match format {
         FormatId::Zip => zip_update(dest, changes, options, ctl),
         FormatId::SevenZip => sevenz_fmt::update(dest, changes, options, ctl),

@@ -825,3 +825,164 @@ fn creating_over_an_existing_archive_is_atomic() {
     assert!(info.entries.len() > 3);
     assert_eq!(info.format, FormatId::SevenZip);
 }
+
+#[test]
+fn iso_image_lists_tests_and_extracts() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test.iso");
+    let info = format::list(&fixture, &OpenOptions::default()).unwrap();
+    assert_eq!(info.format, FormatId::Iso);
+    assert!(info.entries.len() >= 200, "{} entries", info.entries.len());
+    assert!(info.entries.iter().any(|e| e.path == "A/B/C/1"));
+
+    let ctl = JobCtl::new();
+    let report = format::test(&fixture, &OpenOptions::default(), Limits::default(), &ctl).unwrap();
+    assert!(report.files >= 200, "{report:?}");
+
+    let t = Tree::new();
+    let mut selected = BTreeSet::new();
+    selected.insert("A/B/C/1".to_string());
+    let out = t.path("iso-sel");
+    let report = format::extract(
+        &fixture,
+        &out,
+        &ExtractOptions {
+            selection: Selection::Paths(selected),
+            ..Default::default()
+        },
+        &ctl,
+    )
+    .unwrap();
+    assert_eq!(report.files, 1);
+    assert_eq!(fs::read(out.join("A/B/C/1")).unwrap().len(), 6);
+
+    let all = t.path("iso-all");
+    let report = format::extract(
+        &fixture,
+        &all,
+        &ExtractOptions {
+            overwrite: Overwrite::Replace,
+            ..Default::default()
+        },
+        &ctl,
+    )
+    .unwrap();
+    assert_eq!(report.files, report.files.max(200));
+    format::test(
+        &fixture,
+        &OpenOptions::default(),
+        Limits::default(),
+        &JobCtl::new(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn cab_lists_tests_and_extracts() {
+    use std::io::Write as _;
+
+    let t = Tree::new();
+    let cab_path = t.path("test.cab");
+    let one: &[u8] = b"one\n";
+    let two = vec![7u8; 4096];
+    {
+        let file = fs::File::create(&cab_path).unwrap();
+        let mut builder = cab::CabinetBuilder::new();
+        {
+            let folder = builder.add_folder(cab::CompressionType::MsZip);
+            folder.add_file("one.txt");
+            folder.add_file("sub/two.bin");
+        }
+        let mut cabinet = builder.build(file).unwrap();
+        while let Some(mut writer) = cabinet.next_file().unwrap() {
+            let name = writer.file_name().to_string();
+            let payload: &[u8] = if name == "one.txt" { one } else { &two };
+            writer.write_all(payload).unwrap();
+        }
+        cabinet.finish().unwrap();
+    }
+
+    let info = format::list(&cab_path, &OpenOptions::default()).unwrap();
+    assert_eq!(info.format, FormatId::Cab);
+    assert!(info.entries.iter().any(|e| e.path == "one.txt"));
+    assert!(info.entries.iter().any(|e| e.path == "sub/two.bin"));
+
+    let ctl = JobCtl::new();
+    let test = format::test(&cab_path, &OpenOptions::default(), Limits::default(), &ctl).unwrap();
+    assert_eq!(test.files, 2);
+
+    let out = t.path("cab-out");
+    format::extract(
+        &cab_path,
+        &out,
+        &ExtractOptions {
+            overwrite: Overwrite::Replace,
+            ..Default::default()
+        },
+        &ctl,
+    )
+    .unwrap();
+    assert_eq!(fs::read(out.join("one.txt")).unwrap(), one);
+    assert_eq!(fs::read(out.join("sub/two.bin")).unwrap(), two);
+
+    let err = format::update(
+        &cab_path,
+        FormatId::Cab,
+        &[Change::Remove("one.txt".into())],
+        &UpdateOptions::default(),
+        &ctl,
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::NotSupported(_)), "{err}");
+}
+
+#[test]
+fn self_extracting_archives_read_and_extract() {
+    let t = Tree::new();
+    let src = sources(&t.root);
+    let archive = t.path("payload.7z");
+    create(
+        &archive,
+        FormatId::SevenZip,
+        &src,
+        CreateOptions {
+            level: Some(1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let stub = t.path("stub.bin");
+    fs::write(&stub, b"MZ-fake-stub").unwrap();
+    let sfx = t.path("setup.exe");
+    airpack_core::sfx::build(&stub, &archive, &sfx).unwrap();
+
+    let payload = airpack_core::sfx::read_payload(&sfx).unwrap().unwrap();
+    assert_eq!(payload.offset, b"MZ-fake-stub".len() as u64);
+    let info = format::list(&sfx, &OpenOptions::default()).unwrap();
+    assert_eq!(info.format, FormatId::SevenZip);
+    assert!(info.entries.iter().any(|e| e.path == "files/a.txt"));
+
+    let ctl = JobCtl::new();
+    format::test(&sfx, &OpenOptions::default(), Limits::default(), &ctl).unwrap();
+    let out = t.path("sfx-out");
+    format::extract(
+        &sfx,
+        &out,
+        &ExtractOptions {
+            overwrite: Overwrite::Replace,
+            ..Default::default()
+        },
+        &ctl,
+    )
+    .unwrap();
+    assert_eq!(fs::read(out.join("files/a.txt")).unwrap(), b"alpha\n");
+
+    let err = format::update(
+        &sfx,
+        FormatId::SevenZip,
+        &[Change::Remove("files/a.txt".into())],
+        &UpdateOptions::default(),
+        &ctl,
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::NotSupported(_)), "{err}");
+}

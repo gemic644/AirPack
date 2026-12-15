@@ -9,9 +9,10 @@
 | 能力 | 说明 |
 |---|---|
 | 创建 | 7z、zip、tar、tar.gz、tar.bz2、tar.xz、tar.zst、gz、bz2、xz、zst |
-| 读取与解压 | 以上全部，另加只读的 RAR（RAR 1.5–5，未加密） |
+| 读取与解压 | 以上全部，另加只读的 RAR（RAR 1.5–5，未加密）、ISO 9660、Windows CAB |
 | 更新 | 向 zip、7z、tar 系列添加、替换、删除、重命名条目 |
 | 分卷 | 创建 `name.7z.001` 等分卷；读取时给 `.001` 即自动合并 |
+| 自解压 | 把任意归档追加到程序副本后生成 `setup.exe`；双击后自动解压到程序旁的文件夹 |
 | 系统集成 | Windows 每用户右键菜单（打开、解压到此处、解压到同名文件夹、测试、添加到 7z/zip）；Linux 桌面项与 Nautilus 脚本 |
 | 加密 | 7z 使用 AES-256（密钥拉伸 2^19 轮，可选加密文件名）；zip 使用 AES-256（WinZip AE-2） |
 | 完整性 | `t` 读取每个条目并校验 CRC；RAR 由读取库校验 CRC32/BLAKE2sp |
@@ -72,6 +73,10 @@ airpack h file.bin -scrcSHA1          # CRC-32、MD5、SHA-1、SHA-384、SHA-512
 airpack a backup.7z src -v650m
 airpack l backup.7z.001
 
+# 自解压：以 airpack-app 为存根，追加归档
+airpack sfx setup.exe backup.7z
+./setup.exe        # 双击后解压到 setup/ 文件夹
+
 # 每用户外壳集成（不需要管理员权限）
 airpack integrate
 airpack unintegrate
@@ -105,13 +110,14 @@ airpack-app archive.7z
 
 ## 已知限制
 
-- RAR 只读，且不读取加密的 RAR。
+- RAR、ISO、CAB 只读；加密的 RAR 不读取。
 - 不支持分卷、自解压归档（SFX）、ISO/CAB/NSIS 等只读格式。
 - 7z 的 BCJ2 过滤器只能读；创建时使用 BCJ 系列中的其它过滤器需显式配置（当前默认 LZMA2）。
 - zip 含重名条目时拒绝打开与更新（库会合并同名条目，继续处理会丢数据）。
 - 界面暂不支持预览、拖出、系统右键菜单集成。
 - 7z 更新时，未受影响的块原样复制；受影响的 solid 块需要解码重压。
-- 分卷归档只读：要更新需先合并成一个文件。
+- 分卷归档与自解压归档只读：要更新需先合并/取出内部归档。
+- 自解压的存根本身就是 AirPack 的界面程序：解压目标固定为程序旁的文件夹，不支持自定义安装脚本或图标。
 - 外壳集成的右键命令一次处理一个选中项（Windows 对 `%1` 的调用是逐项的）。
 
 ## 测试

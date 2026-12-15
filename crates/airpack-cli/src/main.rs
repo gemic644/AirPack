@@ -90,6 +90,7 @@ fn run(args: &[String]) -> Result<u8, Error> {
             println!("AirPack {}", env!("CARGO_PKG_VERSION"));
             Ok(EXIT_OK)
         }
+        "sfx" => cmd_sfx(&parsed),
         "integrate" => cmd_integrate(),
         "unintegrate" => cmd_unintegrate(),
         other => {
@@ -220,6 +221,8 @@ fn parse_format(s: &str) -> Result<FormatId, Error> {
         "xz" | "txz" | "tar.xz" => FormatId::TarXz,
         "zstd" | "zst" | "tzst" | "tar.zst" => FormatId::TarZstd,
         "rar" => FormatId::Rar,
+        "iso" => FormatId::Iso,
+        "cab" => FormatId::Cab,
         other => return Err(usage(&format!("unknown format {other:?}"))),
     })
 }
@@ -698,6 +701,44 @@ fn cmd_hash(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
     Ok(EXIT_OK)
 }
 
+fn cmd_sfx(a: &Args) -> Result<u8, Error> {
+    let dest = need_archive(a)?.to_path_buf();
+    let archive = a
+        .files
+        .first()
+        .ok_or_else(|| usage("sfx takes the output executable and an archive"))?;
+    if dest.exists() && !a.yes {
+        return Err(usage("output exists; pass -y to replace it"));
+    }
+    let stub = if let Some(path) = std::env::var_os("AIRPACK_SFX_STUB") {
+        PathBuf::from(path)
+    } else {
+        let name = if cfg!(windows) {
+            "airpack-app.exe"
+        } else {
+            "airpack-app"
+        };
+        let candidate = std::env::current_exe()
+            .map_err(|e| Error::io("<current executable>", e))?
+            .with_file_name(name);
+        if candidate.exists() {
+            candidate
+        } else {
+            return Err(Error::NotSupported(format!(
+                "stub {} not found; put it next to airpack or set AIRPACK_SFX_STUB",
+                candidate.display()
+            )));
+        }
+    };
+    airpack_core::sfx::build(&stub, archive, &dest)?;
+    println!(
+        "Everything is Ok: {} extracts {}",
+        dest.display(),
+        archive.display()
+    );
+    Ok(EXIT_OK)
+}
+
 fn cmd_integrate() -> Result<u8, Error> {
     shell::integrate().map_err(|e| Error::io("<shell integration>", e))?;
     println!("Everything is Ok: shell integration installed");
@@ -719,18 +760,8 @@ fn cmd_info() -> Result<u8, Error> {
         FormatId::Tar,
         FormatId::TarGz,
         FormatId::TarBz2,
-        FormatId::Gz,
-        FormatId::Bz2,
-    ] {
-        println!("  {}", f.name());
-    }
-    println!("Formats that can be read:");
-    for f in [
-        FormatId::SevenZip,
-        FormatId::Zip,
-        FormatId::Tar,
-        FormatId::TarGz,
-        FormatId::TarBz2,
+        FormatId::TarXz,
+        FormatId::TarZstd,
         FormatId::Gz,
         FormatId::Bz2,
         FormatId::Xz,
@@ -738,8 +769,26 @@ fn cmd_info() -> Result<u8, Error> {
     ] {
         println!("  {}", f.name());
     }
-    println!("Read-only formats:");
-    println!("  rar");
+    println!("Formats that can be read:");
+    for f in [
+        FormatId::SevenZip,
+        FormatId::Zip,
+        FormatId::Rar,
+        FormatId::Iso,
+        FormatId::Cab,
+        FormatId::Tar,
+        FormatId::TarGz,
+        FormatId::TarBz2,
+        FormatId::TarXz,
+        FormatId::TarZstd,
+        FormatId::Gz,
+        FormatId::Bz2,
+        FormatId::Xz,
+        FormatId::Zstd,
+    ] {
+        println!("  {}", f.name());
+    }
+    println!("RAR, ISO and CAB are read-only.");
     Ok(EXIT_OK)
 }
 
@@ -763,6 +812,7 @@ Commands:
   h, hash      Print SHA-256 of files
   i, info      Show supported formats
   version      Print the version
+  sfx          Build a self-extracting executable: sfx out.exe archive.7z
   integrate    Add context-menu entries and file associations for the current user
   unintegrate  Remove them
 

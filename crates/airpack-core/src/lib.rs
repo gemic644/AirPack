@@ -15,6 +15,7 @@ pub mod job;
 pub mod limits;
 pub mod model;
 pub mod safety;
+pub mod sfx;
 pub mod sources;
 
 pub use error::{Error, Result};

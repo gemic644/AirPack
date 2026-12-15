@@ -15,6 +15,8 @@ apply to their own code.
 | liblzma, liblzma-sys (bundled xz) | MIT OR Apache-2.0; xz is 0BSD | xz |
 | zstd, zstd-sys (bundled zstd) | MIT OR Apache-2.0; zstd is BSD-3-Clause | zstd |
 | rar-reader | BSD-2-Clause | RAR read-only |
+| iso9660 | MIT OR Apache-2.0 | ISO 9660 read-only |
+| cab (and lzxd) | MIT; lzxd MIT | Windows cabinet read-only |
 | sha2, crc32fast, thiserror | MIT OR Apache-2.0 | Hashing and errors |
 | windows-sys | MIT OR Apache-2.0 | Windows file replacement |
 

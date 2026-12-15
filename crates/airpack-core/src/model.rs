@@ -94,6 +94,10 @@ pub enum FormatId {
     Zstd,
     /// RAR, read-only.
     Rar,
+    /// ISO 9660, read-only.
+    Iso,
+    /// Windows cabinet, read-only.
+    Cab,
 }
 
 impl FormatId {
@@ -112,6 +116,8 @@ impl FormatId {
             FormatId::Xz => "xz",
             FormatId::Zstd => "zst",
             FormatId::Rar => "rar",
+            FormatId::Iso => "iso",
+            FormatId::Cab => "cab",
         }
     }
 
@@ -130,6 +136,8 @@ impl FormatId {
             FormatId::Xz => ".xz",
             FormatId::Zstd => ".zst",
             FormatId::Rar => ".rar",
+            FormatId::Iso => ".iso",
+            FormatId::Cab => ".cab",
         }
     }
 
@@ -190,7 +198,7 @@ impl FormatId {
                 solid: false,
                 levels: true,
             },
-            FormatId::Rar => Capabilities {
+            FormatId::Rar | FormatId::Iso | FormatId::Cab => Capabilities {
                 encryption: false,
                 encrypt_names: false,
                 solid: false,
