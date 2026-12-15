@@ -173,6 +173,8 @@ name = "airpack-cli"
 version = "0.1.0"
 dependencies = [
  "airpack-core",
+ "tempfile",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

@@ -62,6 +62,8 @@ struct Args {
     out: Option<PathBuf>,
     yes: bool,
     technical: bool,
+    subfolder: bool,
+    volume: Option<u64>,
     limits: Limits,
     help: bool,
 }
@@ -83,6 +85,8 @@ fn run(args: &[String]) -> Result<u8, Error> {
         "rn" | "rename" => cmd_rename(&parsed, &ctl),
         "h" | "hash" => cmd_hash(&parsed, &ctl),
         "i" | "info" => cmd_info(),
+        "integrate" => cmd_integrate(),
+        "unintegrate" => cmd_unintegrate(),
         other => {
             eprintln!("airpack: unknown command {other:?}; run airpack --help");
             Ok(EXIT_USAGE)
@@ -131,6 +135,13 @@ fn parse(args: &[String]) -> Result<Args, Error> {
                 }
                 "y" => a.yes = true,
                 "slt" => a.technical = true,
+                "sub" => a.subfolder = true,
+                "v" => {
+                    let v = inline
+                        .or_else(|| next(args, &mut i))
+                        .ok_or_else(|| usage("-v needs a volume size"))?;
+                    a.volume = Some(parse_size(v)?);
+                }
                 "bd" => {}
                 "mmt" => {
                     let _ = inline.or_else(|| next(args, &mut i));
@@ -158,12 +169,14 @@ fn split_flag(rest: &str) -> (&str, Option<&str>) {
         Some(i) => (&rest[..i], Some(&rest[i + 1..])),
         None => {
             // Longest known switch first, so -mhe=on is not read as -m.
-            for known in ["mhe", "mmt", "mx", "bd", "slt", "t", "p", "o", "y"] {
+            for known in [
+                "mhe", "mmt", "mx", "bd", "slt", "sub", "t", "p", "o", "v", "y",
+            ] {
                 if let Some(v) = rest.strip_prefix(known) {
                     if v.is_empty() {
                         return (known, None);
                     }
-                    if known == "mx" || known == "p" || known == "o" || known == "t" {
+                    if matches!(known, "mx" | "p" | "o" | "t" | "v") {
                         return (known, Some(v));
                     }
                 }
@@ -203,7 +216,8 @@ fn need_archive(a: &Args) -> Result<&Path, Error> {
 }
 
 fn cmd_list(a: &Args) -> Result<u8, Error> {
-    let path = need_archive(a)?;
+    let (path, _volume) = resolve_input(need_archive(a)?)?;
+    let path = path.as_path();
     let info = format::list(
         path,
         &OpenOptions {
@@ -261,7 +275,8 @@ fn cmd_list(a: &Args) -> Result<u8, Error> {
 }
 
 fn cmd_test(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
-    let path = need_archive(a)?;
+    let (path, _volume) = resolve_input(need_archive(a)?)?;
+    let path = path.as_path();
     let report = format::test(
         path,
         &OpenOptions {
@@ -276,8 +291,27 @@ fn cmd_test(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
 }
 
 fn cmd_extract(a: &Args, ctl: &JobCtl, flatten: bool) -> Result<u8, Error> {
-    let path = need_archive(a)?;
-    let dest = a.out.clone().unwrap_or_else(|| PathBuf::from("."));
+    let (resolved, _volume) = resolve_input(need_archive(a)?)?;
+    let path = resolved.as_path();
+    // Without -o, extract next to the archive, as 7-Zip's "Extract Here" does.
+    let dest = match &a.out {
+        Some(dir) => dir.clone(),
+        None => {
+            let parent = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            if a.subfolder {
+                let stem = path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "archive".into());
+                parent.join(stem)
+            } else {
+                parent.to_path_buf()
+            }
+        }
+    };
     let selection = if a.files.is_empty() {
         Selection::All
     } else {
@@ -333,6 +367,9 @@ fn cmd_add(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
     if sources.is_empty() {
         return Err(usage("nothing to add"));
     }
+    if volumes::is_first_volume(&dest) {
+        return Err(usage("split sets cannot be updated; join the parts first"));
+    }
     let existing = dest.exists();
     let format = if existing {
         format::detect_format(&dest)?
@@ -348,6 +385,11 @@ fn cmd_add(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
             format.name()
         )));
     }
+    if existing && a.volume.is_some() {
+        return Err(Error::NotSupported(
+            "volumes cannot be added to an existing archive".into(),
+        ));
+    }
     let total: u64 = sources
         .iter()
         .filter(|s| s.kind == EntryKind::File)
@@ -356,6 +398,12 @@ fn cmd_add(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
         .sum();
     let count = sources.iter().filter(|s| s.kind == EntryKind::File).count() as u64;
     ctl.set_totals(total, count);
+    let create_options = CreateOptions {
+        password: a.password.clone(),
+        encrypt_names: a.encrypt_names,
+        level: a.level,
+    };
+
     if existing {
         let changes: Vec<Change> = sources.into_iter().map(Change::Add).collect();
         let report = format::update(
@@ -373,18 +421,38 @@ fn cmd_add(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
             "Everything is Ok: {} added, {} replaced, {} removed, {} renamed; {} entries",
             report.added, report.replaced, report.removed, report.renamed, report.entries
         );
-    } else {
-        format::create(
-            &dest,
-            format,
-            &sources,
-            &CreateOptions {
+        return Ok(EXIT_OK);
+    }
+
+    if let Some(volume) = a.volume {
+        let parent = dest
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let scratch = tempfile::Builder::new()
+            .prefix(".airpack-vol-")
+            .tempfile_in(parent)
+            .map_err(|e| Error::io(parent, e))?
+            .into_temp_path();
+        let _ = std::fs::remove_file(&scratch);
+        format::create(scratch.as_ref(), format, &sources, &create_options, ctl)?;
+        let parts = volumes::split(scratch.as_ref(), &dest, volume)?;
+        // The first part alone is not a complete archive; verify by joining the set.
+        let (joined, _guard) = resolve_input(&parts[0])?;
+        let info = format::list(
+            &joined,
+            &OpenOptions {
                 password: a.password.clone(),
-                encrypt_names: a.encrypt_names,
-                level: a.level,
             },
-            ctl,
         )?;
+        println!(
+            "Everything is Ok: created {} volumes with {} entries ({})",
+            parts.len(),
+            info.entries.len(),
+            dest.display()
+        );
+    } else {
+        format::create(&dest, format, &sources, &create_options, ctl)?;
         let info = format::list(
             &dest,
             &OpenOptions {
@@ -400,8 +468,150 @@ fn cmd_add(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
     Ok(EXIT_OK)
 }
 
+/// Parses a volume size such as `10m`, `650m`, `1g` or a byte count.
+fn parse_size(text: &str) -> Result<u64, Error> {
+    let t = text.trim().to_ascii_lowercase();
+    let (digits, multiplier) = if let Some(d) = t.strip_suffix("kib") {
+        (d, 1024u64)
+    } else if let Some(d) = t.strip_suffix("mib") {
+        (d, 1024 * 1024)
+    } else if let Some(d) = t.strip_suffix("gib") {
+        (d, 1024 * 1024 * 1024)
+    } else if let Some(d) = t.strip_suffix('k') {
+        (d, 1024)
+    } else if let Some(d) = t.strip_suffix('m') {
+        (d, 1024 * 1024)
+    } else if let Some(d) = t.strip_suffix('g') {
+        (d, 1024 * 1024 * 1024)
+    } else if let Some(d) = t.strip_suffix('t') {
+        (d, 1024u64.pow(4))
+    } else {
+        (t.as_str(), 1)
+    };
+    let value: u64 = digits
+        .trim()
+        .parse()
+        .map_err(|_| usage("volume size must be a number, optionally with k/m/g/t"))?;
+    let bytes = value.saturating_mul(multiplier);
+    if bytes == 0 {
+        return Err(usage("volume size must be positive"));
+    }
+    Ok(bytes)
+}
+
+/// For a `.001` set, joins the parts into a temporary file and returns it with its guard.
+fn resolve_input(path: &Path) -> Result<(PathBuf, Option<tempfile::TempPath>), Error> {
+    if volumes::is_first_volume(path) {
+        let (joined, guard) = volumes::join(path)?;
+        Ok((joined, Some(guard)))
+    } else {
+        Ok((path.to_path_buf(), None))
+    }
+}
+
+mod volumes {
+    //! Split archives: `name.7z.001`, `.002`, ... concatenated in order.
+
+    use std::fs::File;
+    use std::io::{Read, Write};
+    use std::path::{Path, PathBuf};
+
+    use airpack_core::Error;
+
+    /// The part names of the set starting at `first`, until one is missing.
+    pub fn parts(first: &Path) -> std::io::Result<Vec<PathBuf>> {
+        let name = first.to_string_lossy();
+        let base = name.strip_suffix(".001").ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a .001 volume")
+        })?;
+        let base = PathBuf::from(base);
+        let mut out = Vec::new();
+        let mut index = 1u32;
+        loop {
+            let part = PathBuf::from(format!("{}.{index:03}", base.display()));
+            if !part.exists() {
+                break;
+            }
+            out.push(part);
+            index += 1;
+        }
+        if out.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "no volumes found",
+            ));
+        }
+        Ok(out)
+    }
+
+    /// Whether a path names the first volume of a set.
+    pub fn is_first_volume(path: &Path) -> bool {
+        path.to_string_lossy()
+            .to_ascii_lowercase()
+            .ends_with(".001")
+    }
+
+    /// Joins the set into a temporary file.
+    pub fn join(first: &Path) -> Result<(PathBuf, tempfile::TempPath), Error> {
+        let parts = parts(first).map_err(|e| Error::io(first, e))?;
+        let mut temp = tempfile::Builder::new()
+            .prefix("airpack-join-")
+            .tempfile()
+            .map_err(|e| Error::io(std::env::temp_dir(), e))?;
+        for part in &parts {
+            let mut f = File::open(part).map_err(|e| Error::io(part, e))?;
+            std::io::copy(&mut f, &mut temp).map_err(|e| Error::io(part, e))?;
+        }
+        temp.flush()
+            .map_err(|e| Error::io(std::env::temp_dir(), e))?;
+        let path = temp.path().to_path_buf();
+        Ok((path, temp.into_temp_path()))
+    }
+
+    /// Splits `source` into `dest.001`, `dest.002`, ... of at most `size` bytes each.
+    pub fn split(source: &Path, dest: &Path, size: u64) -> Result<Vec<PathBuf>, Error> {
+        let mut input = File::open(source).map_err(|e| Error::io(source, e))?;
+        let mut out = Vec::new();
+        let mut index = 1u32;
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let part = PathBuf::from(format!("{}.{index:03}", dest.display()));
+            let mut file = File::create(&part).map_err(|e| Error::io(&part, e))?;
+            let mut written = 0u64;
+            while written < size {
+                let want = (size - written).min(buf.len() as u64) as usize;
+                let n = input
+                    .read(&mut buf[..want])
+                    .map_err(|e| Error::io(source, e))?;
+                if n == 0 {
+                    break;
+                }
+                file.write_all(&buf[..n]).map_err(|e| Error::io(&part, e))?;
+                written += n as u64;
+            }
+            file.flush().map_err(|e| Error::io(&part, e))?;
+            if written == 0 {
+                let _ = std::fs::remove_file(&part);
+                break;
+            }
+            out.push(part);
+            index += 1;
+            if written < size {
+                break;
+            }
+        }
+        if out.is_empty() {
+            return Err(Error::NotSupported("nothing to split".into()));
+        }
+        Ok(out)
+    }
+}
+
 fn cmd_delete(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
     let dest = need_archive(a)?.to_path_buf();
+    if volumes::is_first_volume(&dest) {
+        return Err(usage("split sets cannot be updated; join the parts first"));
+    }
     if a.files.is_empty() {
         return Err(usage("nothing to delete"));
     }
@@ -430,6 +640,9 @@ fn cmd_delete(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
 
 fn cmd_rename(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
     let dest = need_archive(a)?.to_path_buf();
+    if volumes::is_first_volume(&dest) {
+        return Err(usage("split sets cannot be updated; join the parts first"));
+    }
     if a.files.len() != 2 {
         return Err(usage("rename takes the old path and the new path"));
     }
@@ -467,6 +680,18 @@ fn cmd_hash(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
         let sum = checksum::file(&path, algorithm, ctl)?;
         println!("{}  {}", sum.hex, path.display());
     }
+    Ok(EXIT_OK)
+}
+
+fn cmd_integrate() -> Result<u8, Error> {
+    shell::integrate().map_err(|e| Error::io("<shell integration>", e))?;
+    println!("Everything is Ok: shell integration installed");
+    Ok(EXIT_OK)
+}
+
+fn cmd_unintegrate() -> Result<u8, Error> {
+    shell::unintegrate().map_err(|e| Error::io("<shell integration>", e))?;
+    println!("Everything is Ok: shell integration removed");
     Ok(EXIT_OK)
 }
 
@@ -522,13 +747,17 @@ Commands:
   rn, rename   Rename an entry
   h, hash      Print SHA-256 of files
   i, info      Show supported formats
+  integrate    Add context-menu entries and file associations for the current user
+  unintegrate  Remove them
 
 Switches:
   -t{{format}}    Archive format for creation (7z, zip, tar, tar.gz, tar.bz2, gz, bz2)
   -mx=N         Compression level, 0-9
   -p{{password}}      Password
   -mhe=on       Encrypt file names (7z)
-  -o{{dir}}       Output directory for extraction
+  -o{{dir}}       Output directory for extraction (default: next to the archive)
+  -sub          Extract into a folder named after the archive
+  -v{{size}}     Create split volumes (e.g. -v650m); read them from the .001 part
   -y            Overwrite existing files
   -slt          Technical listing
   -bd           No progress (accepted, progress is off by default)
@@ -537,4 +766,227 @@ Switches:
 Exit status: 0 ok, 1 warnings, 2 fatal, 7 usage, 255 cancelled.",
         version = env!("CARGO_PKG_VERSION")
     );
+}
+
+#[cfg(windows)]
+mod shell {
+    //! Per-user context-menu verbs, written under HKCU\Software\Classes.
+    //! Windows 11 shows these under "Show more options"; a top-level menu needs a packaged
+    //! IExplorerCommand, which is a separate piece of work.
+
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::PathBuf;
+    use std::ptr::null_mut;
+
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
+        RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW,
+    };
+
+    const ARCHIVE_EXTENSIONS: &[&str] = &[
+        "7z", "zip", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "tbz", "xz", "txz", "zst", "tzst",
+    ];
+
+    fn wide(s: &str) -> Vec<u16> {
+        OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+
+    fn exe_paths() -> (PathBuf, PathBuf) {
+        let cli = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("airpack.exe"));
+        let gui = cli.with_file_name("airpack-app.exe");
+        let gui = if gui.exists() { gui } else { cli.clone() };
+        (cli, gui)
+    }
+
+    fn set_string(key_path: &str, name: &str, value: &str) -> std::io::Result<()> {
+        let sub = wide(key_path);
+        let mut key: HKEY = null_mut();
+        let status = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                sub.as_ptr(),
+                0,
+                null_mut(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_WRITE,
+                null_mut(),
+                &mut key,
+                null_mut(),
+            )
+        };
+        if status != ERROR_SUCCESS {
+            return Err(std::io::Error::from_raw_os_error(status as i32));
+        }
+        let name_w = wide(name);
+        let data = wide(value);
+        let status = unsafe {
+            RegSetValueExW(
+                key,
+                name_w.as_ptr(),
+                0,
+                REG_SZ,
+                data.as_ptr() as *const u8,
+                (data.len() * 2) as u32,
+            )
+        };
+        unsafe { RegCloseKey(key) };
+        if status != ERROR_SUCCESS {
+            return Err(std::io::Error::from_raw_os_error(status as i32));
+        }
+        Ok(())
+    }
+
+    fn delete_tree(key_path: &str) {
+        let sub = wide(key_path);
+        unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, sub.as_ptr()) };
+    }
+
+    fn add_verb(
+        classes: &str,
+        verb: &str,
+        title: &str,
+        command: &str,
+        icon: &PathBuf,
+    ) -> std::io::Result<()> {
+        let key = format!("{classes}\\shell\\{verb}");
+        set_string(&key, "", title)?;
+        set_string(&key, "Icon", &icon.display().to_string())?;
+        set_string(&format!("{key}\\command"), "", command)
+    }
+
+    fn remove_verb(classes: &str, verb: &str) {
+        delete_tree(&format!("{classes}\\shell\\{verb}"));
+    }
+
+    pub fn integrate() -> std::io::Result<()> {
+        let (cli, gui) = exe_paths();
+        let cli = cli.display().to_string();
+        let gui = gui.display().to_string();
+        for ext in ARCHIVE_EXTENSIONS {
+            let classes = format!("Software\\Classes\\SystemFileAssociations\\.{ext}");
+            add_verb(
+                &classes,
+                "AirPack.Open",
+                "用 AirPack 打开",
+                &format!("\"{gui}\" \"%1\""),
+                &exe_paths().1,
+            )?;
+            add_verb(
+                &classes,
+                "AirPack.ExtractHere",
+                "解压到此处",
+                &format!("\"{cli}\" x \"%1\""),
+                &exe_paths().1,
+            )?;
+            add_verb(
+                &classes,
+                "AirPack.ExtractTo",
+                "解压到同名文件夹",
+                &format!("\"{cli}\" x \"%1\" -sub"),
+                &exe_paths().1,
+            )?;
+            add_verb(
+                &classes,
+                "AirPack.Test",
+                "测试归档",
+                &format!("\"{cli}\" t \"%1\""),
+                &exe_paths().1,
+            )?;
+        }
+        add_verb(
+            "Software\\Classes\\Directory",
+            "AirPack.Add7z",
+            "添加到 7z 归档",
+            &format!("\"{cli}\" a \"%1.7z\" \"%1\""),
+            &exe_paths().1,
+        )?;
+        add_verb(
+            "Software\\Classes\\Directory",
+            "AirPack.AddZip",
+            "添加到 zip 归档",
+            &format!("\"{cli}\" a \"%1.zip\" \"%1\""),
+            &exe_paths().1,
+        )?;
+        Ok(())
+    }
+
+    pub fn unintegrate() -> std::io::Result<()> {
+        for ext in ARCHIVE_EXTENSIONS {
+            let classes = format!("Software\\Classes\\SystemFileAssociations\\.{ext}");
+            for verb in [
+                "AirPack.Open",
+                "AirPack.ExtractHere",
+                "AirPack.ExtractTo",
+                "AirPack.Test",
+            ] {
+                remove_verb(&classes, verb);
+            }
+        }
+        remove_verb("Software\\Classes\\Directory", "AirPack.Add7z");
+        remove_verb("Software\\Classes\\Directory", "AirPack.AddZip");
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+mod shell {
+    //! Linux: a desktop entry and a Nautilus script, both per user.
+
+    use std::io::Write;
+    use std::path::PathBuf;
+
+    fn home() -> PathBuf {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    fn cli_path() -> PathBuf {
+        std::env::current_exe().unwrap_or_else(|_| PathBuf::from("airpack"))
+    }
+
+    fn gui_path() -> PathBuf {
+        let gui = cli_path().with_file_name("airpack-app");
+        if gui.exists() { gui } else { cli_path() }
+    }
+
+    pub fn integrate() -> std::io::Result<()> {
+        let apps = home().join(".local/share/applications");
+        std::fs::create_dir_all(&apps)?;
+        let desktop = apps.join("airpack.desktop");
+        let mut f = std::fs::File::create(&desktop)?;
+        write!(
+            f,
+            "[Desktop Entry]\nType=Application\nName=AirPack\nComment=Open and create archives\nExec=\"{}\" %f\nTerminal=false\nMimeType=application/zip;application/x-7z-compressed;application/vnd.rar;application/x-tar;application/gzip;application/x-bzip2;application/x-xz;application/zstd;\n",
+            gui_path().display()
+        )?;
+
+        let scripts = home().join(".local/share/nautilus/scripts");
+        std::fs::create_dir_all(&scripts)?;
+        let script = scripts.join("AirPack Extract Here");
+        let mut f = std::fs::File::create(&script)?;
+        writeln!(
+            f,
+            "#!/bin/sh\n# Extract the selected archives next to themselves.\nIFS=\nprintf '%s' \"$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS\" | while IFS= read -r f; do\n  [ -n \"$f\" ] && \"{}\" x \"$f\"\ndone",
+            cli_path().display()
+        )?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
+        }
+        Ok(())
+    }
+
+    pub fn unintegrate() -> std::io::Result<()> {
+        let _ = std::fs::remove_file(home().join(".local/share/applications/airpack.desktop"));
+        let _ =
+            std::fs::remove_file(home().join(".local/share/nautilus/scripts/AirPack Extract Here"));
+        Ok(())
+    }
 }

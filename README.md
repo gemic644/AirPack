@@ -11,6 +11,8 @@
 | 创建 | 7z、zip、tar、tar.gz、tar.bz2、tar.xz、tar.zst、gz、bz2、xz、zst |
 | 读取与解压 | 以上全部，另加只读的 RAR（RAR 1.5–5，未加密） |
 | 更新 | 向 zip、7z、tar 系列添加、替换、删除、重命名条目 |
+| 分卷 | 创建 `name.7z.001` 等分卷；读取时给 `.001` 即自动合并 |
+| 系统集成 | Windows 每用户右键菜单（打开、解压到此处、解压到同名文件夹、测试、添加到 7z/zip）；Linux 桌面项与 Nautilus 脚本 |
 | 加密 | 7z 使用 AES-256（密钥拉伸 2^19 轮，可选加密文件名）；zip 使用 AES-256（WinZip AE-2） |
 | 完整性 | `t` 读取每个条目并校验 CRC；RAR 由读取库校验 CRC32/BLAKE2sp |
 | 安全 | 条目路径校验、禁止符号链接穿越、解压限额、原子替换、写后核对 |
@@ -63,6 +65,14 @@ airpack a private.7z src -psecret -mhe=on   # -mhe 只对 7z 有效
 
 # 校验和
 airpack h file.bin
+
+# 分卷：创建 650 MB 一个分卷；读取时给第一个分卷
+airpack a backup.7z src -v650m
+airpack l backup.7z.001
+
+# 每用户外壳集成（不需要管理员权限）
+airpack integrate
+airpack unintegrate
 ```
 
 退出码沿用 7-Zip 的约定：`0` 成功，`1` 有警告，`2` 失败，`7` 命令行错误，`255` 已取消。
@@ -78,6 +88,7 @@ airpack-app archive.7z
 - 表格：名称、大小、压缩后、方法；列可排序、可拖动宽度；Ctrl/Shift 多选。
 - 状态栏：格式、条目数、选中数、任务进度与取消。
 - 双击文件夹进入；把文件拖进窗口可直接打开归档。
+- 安装外壳集成后，可从文件管理器右键用 AirPack 打开、解压、测试。Windows 11 会把这些命令放在“显示更多选项”下；一级菜单需要打包的 `IExplorerCommand`，尚未实现。
 
 ## 安全模型
 
@@ -98,6 +109,8 @@ airpack-app archive.7z
 - zip 含重名条目时拒绝打开与更新（库会合并同名条目，继续处理会丢数据）。
 - 界面暂不支持预览、拖出、系统右键菜单集成。
 - 7z 更新时，未受影响的块原样复制；受影响的 solid 块需要解码重压。
+- 分卷归档只读：要更新需先合并成一个文件。
+- 外壳集成的右键命令一次处理一个选中项（Windows 对 `%1` 的调用是逐项的）。
 
 ## 测试
 
