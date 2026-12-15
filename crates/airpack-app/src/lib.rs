@@ -77,6 +77,9 @@ struct CreateState {
     level: u8,
     password: String,
     encrypt_names: bool,
+    dictionary: String,
+    solid: String,
+    threads: String,
 }
 
 impl Default for CreateState {
@@ -88,6 +91,9 @@ impl Default for CreateState {
             level: 5,
             password: String::new(),
             encrypt_names: false,
+            dictionary: String::new(),
+            solid: String::new(),
+            threads: String::new(),
         }
     }
 }
@@ -330,10 +336,55 @@ impl AirPack {
             .map(|m| m.len())
             .sum();
         let files = list.iter().filter(|s| s.kind == EntryKind::File).count() as u64;
+        let parse = |text: &str, off: bool| -> Option<u64> {
+            if text.trim().is_empty() {
+                None
+            } else if off {
+                airpack_core::size::parse_or_off(text)
+            } else {
+                airpack_core::size::parse(text)
+            }
+        };
+        let dictionary = match parse(&self.create.dictionary, false) {
+            Some(v) => match u32::try_from(v) {
+                Ok(d) => Some(d),
+                Err(_) => {
+                    self.error = Some("字典大小过大".into());
+                    return;
+                }
+            },
+            None if self.create.dictionary.trim().is_empty() => None,
+            None => {
+                self.error = Some("字典大小格式不正确，例如 32m".into());
+                return;
+            }
+        };
+        let solid_block = match parse(&self.create.solid, true) {
+            Some(v) => Some(v),
+            None if self.create.solid.trim().is_empty() => None,
+            None => {
+                self.error = Some("solid 块大小格式不正确，例如 64m 或 off".into());
+                return;
+            }
+        };
+        let threads = if self.create.threads.trim().is_empty() {
+            None
+        } else {
+            match self.create.threads.trim().parse::<u32>() {
+                Ok(t) => Some(t),
+                Err(_) => {
+                    self.error = Some("线程数必须是整数".into());
+                    return;
+                }
+            }
+        };
         let options = CreateOptions {
             password,
             encrypt_names: self.create.encrypt_names,
             level: Some(self.create.level),
+            dictionary,
+            solid_block,
+            threads,
         };
         self.job = Some(jobs::spawn_create(
             dest,
@@ -387,6 +438,9 @@ impl AirPack {
             password: b.password.clone(),
             encrypt_names: false,
             level: None,
+            dictionary: None,
+            solid_block: None,
+            threads: None,
         };
         self.job = Some(jobs::spawn_update(
             path,
@@ -866,6 +920,22 @@ impl AirPack {
                 ui.select(&mut self.create.format, &formats);
                 ui.text(format!("压缩级别：{}", self.create.level)).muted();
                 ui.slider(&mut self.create.level, 0..=9);
+                let caps = self.create.format.capabilities();
+                if caps.dictionary {
+                    ui.text("字典大小（留空为自动）").muted();
+                    ui.text_input(&mut self.create.dictionary)
+                        .placeholder("32m");
+                }
+                if caps.solid {
+                    ui.text("solid 块大小（留空为 64m，off 为每个文件单独一块）")
+                        .muted();
+                    ui.text_input(&mut self.create.solid)
+                        .placeholder("64m 或 off");
+                }
+                if caps.threads {
+                    ui.text("编码线程（留空为自动）").muted();
+                    ui.text_input(&mut self.create.threads).placeholder("自动");
+                }
                 ui.text("密码（留空则不加密）").muted();
                 ui.text_input(&mut self.create.password).password();
                 let caps = self.create.format.capabilities();

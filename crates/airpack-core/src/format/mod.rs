@@ -138,6 +138,12 @@ pub struct CreateOptions {
     pub encrypt_names: bool,
     /// Compression level, 0 (store) to 9 (ultra). `None` means the format's default.
     pub level: Option<u8>,
+    /// Dictionary size in bytes (7z LZMA2). `None` means the level's default.
+    pub dictionary: Option<u32>,
+    /// Solid block size in bytes (7z). `Some(0)` gives every file its own block.
+    pub solid_block: Option<u64>,
+    /// Encoder threads (7z LZMA2). `None` chooses from the CPU count and memory budget.
+    pub threads: Option<u32>,
 }
 
 /// Detects the format of an archive.

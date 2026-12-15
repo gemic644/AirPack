@@ -16,6 +16,7 @@ pub mod limits;
 pub mod model;
 pub mod safety;
 pub mod sfx;
+pub mod size;
 pub mod sources;
 
 pub use error::{Error, Result};

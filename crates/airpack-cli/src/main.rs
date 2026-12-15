@@ -64,6 +64,9 @@ struct Args {
     technical: bool,
     subfolder: bool,
     volume: Option<u64>,
+    dictionary: Option<u32>,
+    solid: Option<u64>,
+    threads: Option<u32>,
     checksum: checksum::Algorithm,
     limits: Limits,
     help: bool,
@@ -156,11 +159,39 @@ fn parse(args: &[String]) -> Result<Args, Error> {
                     let v = inline
                         .or_else(|| next(args, &mut i))
                         .ok_or_else(|| usage("-v needs a volume size"))?;
-                    a.volume = Some(parse_size(v)?);
+                    a.volume = Some(
+                        airpack_core::size::parse(v)
+                            .ok_or_else(|| usage("-v expects a size such as 650m"))?,
+                    );
                 }
                 "bd" => {}
                 "mmt" => {
-                    let _ = inline.or_else(|| next(args, &mut i));
+                    a.threads = match inline {
+                        None => None,
+                        Some("off") => Some(1),
+                        Some(v) => Some(
+                            v.parse::<u32>()
+                                .map_err(|_| usage("-mmt expects a thread count or off"))?,
+                        ),
+                    };
+                }
+                "md" => {
+                    let v = inline
+                        .or_else(|| next(args, &mut i))
+                        .ok_or_else(|| usage("-md needs a dictionary size"))?;
+                    let bytes = airpack_core::size::parse(v)
+                        .ok_or_else(|| usage("-md expects a size such as 32m"))?;
+                    a.dictionary =
+                        Some(u32::try_from(bytes).map_err(|_| usage("-md is too large"))?);
+                }
+                "ms" => {
+                    let v = inline
+                        .or_else(|| next(args, &mut i))
+                        .ok_or_else(|| usage("-ms needs a block size or off"))?;
+                    a.solid = Some(
+                        airpack_core::size::parse_or_off(v)
+                            .ok_or_else(|| usage("-ms expects a size or off"))?,
+                    );
                 }
                 "" => {}
                 other => return Err(usage(&format!("unknown switch -{other}"))),
@@ -186,13 +217,16 @@ fn split_flag(rest: &str) -> (&str, Option<&str>) {
         None => {
             // Longest known switch first, so -mhe=on is not read as -m.
             for known in [
-                "scrc", "mhe", "mmt", "mx", "bd", "slt", "sub", "t", "p", "o", "v", "y",
+                "mhe", "mmt", "scrc", "mx", "md", "ms", "bd", "slt", "sub", "t", "p", "o", "v", "y",
             ] {
                 if let Some(v) = rest.strip_prefix(known) {
                     if v.is_empty() {
                         return (known, None);
                     }
-                    if matches!(known, "mx" | "p" | "o" | "t" | "v" | "scrc") {
+                    if matches!(
+                        known,
+                        "mx" | "p" | "o" | "t" | "v" | "scrc" | "md" | "ms" | "mmt"
+                    ) {
                         return (known, Some(v));
                     }
                 }
@@ -420,6 +454,9 @@ fn cmd_add(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
         password: a.password.clone(),
         encrypt_names: a.encrypt_names,
         level: a.level,
+        dictionary: a.dictionary,
+        solid_block: a.solid,
+        threads: a.threads,
     };
 
     if existing {
@@ -432,6 +469,9 @@ fn cmd_add(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
                 password: a.password.clone(),
                 encrypt_names: a.encrypt_names,
                 level: a.level,
+                dictionary: a.dictionary,
+                solid_block: a.solid,
+                threads: a.threads,
             },
             ctl,
         )?;
@@ -484,37 +524,6 @@ fn cmd_add(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
         );
     }
     Ok(EXIT_OK)
-}
-
-/// Parses a volume size such as `10m`, `650m`, `1g` or a byte count.
-fn parse_size(text: &str) -> Result<u64, Error> {
-    let t = text.trim().to_ascii_lowercase();
-    let (digits, multiplier) = if let Some(d) = t.strip_suffix("kib") {
-        (d, 1024u64)
-    } else if let Some(d) = t.strip_suffix("mib") {
-        (d, 1024 * 1024)
-    } else if let Some(d) = t.strip_suffix("gib") {
-        (d, 1024 * 1024 * 1024)
-    } else if let Some(d) = t.strip_suffix('k') {
-        (d, 1024)
-    } else if let Some(d) = t.strip_suffix('m') {
-        (d, 1024 * 1024)
-    } else if let Some(d) = t.strip_suffix('g') {
-        (d, 1024 * 1024 * 1024)
-    } else if let Some(d) = t.strip_suffix('t') {
-        (d, 1024u64.pow(4))
-    } else {
-        (t.as_str(), 1)
-    };
-    let value: u64 = digits
-        .trim()
-        .parse()
-        .map_err(|_| usage("volume size must be a number, optionally with k/m/g/t"))?;
-    let bytes = value.saturating_mul(multiplier);
-    if bytes == 0 {
-        return Err(usage("volume size must be positive"));
-    }
-    Ok(bytes)
 }
 
 /// For a `.001` set, joins the parts into a temporary file and returns it with its guard.
@@ -646,6 +655,9 @@ fn cmd_delete(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
             password: a.password.clone(),
             encrypt_names: a.encrypt_names,
             level: a.level,
+            dictionary: a.dictionary,
+            solid_block: a.solid,
+            threads: a.threads,
         },
         ctl,
     )?;
@@ -674,6 +686,9 @@ fn cmd_rename(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
             password: a.password.clone(),
             encrypt_names: a.encrypt_names,
             level: a.level,
+            dictionary: a.dictionary,
+            solid_block: a.solid,
+            threads: a.threads,
         },
         ctl,
     )?;
@@ -819,6 +834,9 @@ Commands:
 Switches:
   -t{{format}}    Archive format for creation (7z, zip, tar, tar.gz, tar.bz2, gz, bz2)
   -mx=N         Compression level, 0-9
+  -md{{size}}     Dictionary size (7z), e.g. -md=32m
+  -ms{{size}}     Solid block size (7z); -ms=off gives one block per file
+  -mmt{{=N}}      Encoder threads (7z); -mmt alone uses the default, -mmt=off means 1
   -p{{password}}      Password
   -mhe=on       Encrypt file names (7z)
   -o{{dir}}       Output directory for extraction (default: next to the archive)

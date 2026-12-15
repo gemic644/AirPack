@@ -167,42 +167,56 @@ impl FormatId {
                 encrypt_names: false,
                 solid: false,
                 levels: true,
+                dictionary: false,
+                threads: false,
             },
             FormatId::SevenZip => Capabilities {
                 encryption: true,
                 encrypt_names: true,
                 solid: true,
                 levels: true,
+                dictionary: true,
+                threads: true,
             },
             FormatId::Tar => Capabilities {
                 encryption: false,
                 encrypt_names: false,
                 solid: false,
                 levels: false,
+                dictionary: false,
+                threads: false,
             },
             FormatId::TarGz | FormatId::TarBz2 => Capabilities {
                 encryption: false,
                 encrypt_names: false,
                 solid: false,
                 levels: true,
+                dictionary: false,
+                threads: false,
             },
             FormatId::TarXz | FormatId::TarZstd => Capabilities {
                 encryption: false,
                 encrypt_names: false,
                 solid: false,
                 levels: true,
+                dictionary: false,
+                threads: false,
             },
             FormatId::Gz | FormatId::Bz2 | FormatId::Xz | FormatId::Zstd => Capabilities {
                 encryption: false,
                 encrypt_names: false,
                 solid: false,
                 levels: true,
+                dictionary: false,
+                threads: false,
             },
             FormatId::Rar | FormatId::Iso | FormatId::Cab => Capabilities {
                 encryption: false,
                 encrypt_names: false,
                 solid: false,
                 levels: false,
+                dictionary: false,
+                threads: false,
             },
         }
     }
@@ -219,6 +233,10 @@ pub struct Capabilities {
     pub solid: bool,
     /// Whether the format has compression levels.
     pub levels: bool,
+    /// Whether the format takes a dictionary size.
+    pub dictionary: bool,
+    /// Whether the format takes an encoder thread count.
+    pub threads: bool,
 }
 
 /// A listed archive: its format and entries, in archive order.

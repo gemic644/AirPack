@@ -54,6 +54,7 @@ airpack e archive.7z -oout           # 全部放进一个目录
 
 # 创建
 airpack a backup.7z src docs -mx=5
+airpack a tuned.7z src -mx=9 -md=256m -ms=1g -mmt=4   # 7z 深度参数
 airpack a photos.zip photos -mx=6
 airpack a single.txt.gz single.txt   # 单流格式只接受一个文件
 

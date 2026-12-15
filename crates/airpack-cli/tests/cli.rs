@@ -203,3 +203,28 @@ fn sfx_builds_and_reads() {
     assert!(!failed.status.success());
     assert!(String::from_utf8_lossy(&failed.stderr).contains("SFX"));
 }
+
+#[test]
+fn compression_switches_are_validated_and_applied() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/a.txt"), b"alpha\n").unwrap();
+    ok(airpack()
+        .current_dir(root)
+        .args(["a", "opts.7z", "src", "-mx=5", "-md=1m", "-ms=4m", "-mmt=2"]));
+    ok(airpack().current_dir(root).args(["t", "opts.7z"]));
+    ok(airpack()
+        .current_dir(root)
+        .args(["a", "off.7z", "src", "-ms=off", "-mmt=off"]));
+    ok(airpack().current_dir(root).args(["t", "off.7z"]));
+
+    for bad in ["-md=0", "-mmt=0", "-ms=99g"] {
+        let out = airpack()
+            .current_dir(root)
+            .args(["a", "bad.7z", "src", bad])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{bad} should be rejected");
+    }
+}

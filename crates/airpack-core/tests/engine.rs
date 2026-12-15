@@ -208,6 +208,7 @@ fn sevenz_encryption_and_file_names() {
             password: Some("secret".into()),
             encrypt_names: true,
             level: Some(1),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -985,4 +986,108 @@ fn self_extracting_archives_read_and_extract() {
     )
     .unwrap_err();
     assert!(matches!(err, Error::NotSupported(_)), "{err}");
+}
+
+#[test]
+fn sevenz_dictionary_solid_and_threads_take_effect() {
+    let t = Tree::new();
+    let dir = t.path("big");
+    fs::create_dir_all(&dir).unwrap();
+    let mut x = 0x9e37_79b9u64;
+    for i in 0..3 {
+        let data: Vec<u8> = (0..2 * 1024 * 1024)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 24) as u8
+            })
+            .collect();
+        fs::write(dir.join(format!("f{i}.bin")), data).unwrap();
+    }
+    let sources: Vec<Source> = (0..3)
+        .map(|i| Source {
+            path: dir.join(format!("f{i}.bin")),
+            name: format!("f{i}.bin"),
+            kind: EntryKind::File,
+        })
+        .collect();
+
+    let archive = t.path("opts.7z");
+    create(
+        &archive,
+        FormatId::SevenZip,
+        &sources,
+        CreateOptions {
+            level: Some(5),
+            dictionary: Some(1 << 20),
+            solid_block: Some(4 << 20),
+            threads: Some(2),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    {
+        let reader =
+            sevenz_rust2::ArchiveReader::open(&archive, sevenz_rust2::Password::empty()).unwrap();
+        let info = reader.archive();
+        assert_eq!(
+            info.blocks.len(),
+            2,
+            "three 2 MiB files with a 4 MiB solid block make two blocks"
+        );
+        let coder = info.blocks[0]
+            .coders
+            .iter()
+            .find(|c| c.encoder_method_id() == [0x21])
+            .expect("LZMA2 coder");
+        let prop = coder.properties()[0];
+        let dict = (2 | u32::from(prop & 1)) << (prop / 2 + 11);
+        assert_eq!(
+            dict,
+            1 << 20,
+            "the dictionary size is stored in the archive"
+        );
+    }
+    format::test(
+        &archive,
+        &OpenOptions::default(),
+        Limits::default(),
+        &JobCtl::new(),
+    )
+    .unwrap();
+    let out = t.path("opts-out");
+    format::extract(
+        &archive,
+        &out,
+        &ExtractOptions {
+            overwrite: Overwrite::Replace,
+            ..Default::default()
+        },
+        &JobCtl::new(),
+    )
+    .unwrap();
+    for i in 0..3 {
+        assert_eq!(
+            fs::read(out.join(format!("f{i}.bin"))).unwrap(),
+            fs::read(dir.join(format!("f{i}.bin"))).unwrap()
+        );
+    }
+
+    // A solid block of zero gives every file its own block.
+    let separate = t.path("separate.7z");
+    create(
+        &separate,
+        FormatId::SevenZip,
+        &sources,
+        CreateOptions {
+            level: Some(5),
+            solid_block: Some(0),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let reader =
+        sevenz_rust2::ArchiveReader::open(&separate, sevenz_rust2::Password::empty()).unwrap();
+    assert_eq!(reader.archive().blocks.len(), 3);
 }

@@ -275,14 +275,58 @@ pub(super) fn create(
     result
 }
 
-fn content_methods(level: u8, ctl: &JobCtl) -> Vec<EncoderConfiguration> {
+/// How many encoder threads keep one job near a 3 GiB budget, given the dictionary size.
+fn threads_for(dict: u32) -> u32 {
+    let per_thread = u64::from(dict).saturating_mul(12).max(1);
+    let budget_threads = ((3u64 << 30) / per_thread).clamp(1, 8) as u32;
+    std::thread::available_parallelism()
+        .map_or(1, |n| n.get() as u32)
+        .min(8)
+        .min(budget_threads)
+        .max(1)
+}
+
+/// Checks user-supplied encoder settings before any output is written.
+fn validate_options(
+    dictionary: Option<u32>,
+    solid_block: Option<u64>,
+    threads: Option<u32>,
+) -> Result<()> {
+    if let Some(d) = dictionary {
+        if !(4096..=(1 << 30)).contains(&d) {
+            return Err(Error::NotSupported(
+                "dictionary must be between 4 KiB and 1 GiB".into(),
+            ));
+        }
+    }
+    if let Some(s) = solid_block {
+        if s > (16u64 << 30) {
+            return Err(Error::NotSupported(
+                "solid block must be at most 16 GiB".into(),
+            ));
+        }
+    }
+    if let Some(t) = threads {
+        if !(1..=256).contains(&t) {
+            return Err(Error::NotSupported(
+                "threads must be between 1 and 256".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn content_methods(
+    level: u8,
+    dictionary: Option<u32>,
+    threads: Option<u32>,
+    ctl: &JobCtl,
+) -> Vec<EncoderConfiguration> {
     if level == 0 {
         return vec![EncoderConfiguration::new(EncoderMethod::COPY)];
     }
-    let threads = std::thread::available_parallelism()
-        .map_or(1, |n| n.get() as u32)
-        .min(8);
-    let dict = dict_for_level(level);
+    let dict = dictionary.unwrap_or_else(|| dict_for_level(level));
+    let threads = threads.unwrap_or_else(|| threads_for(dict));
     let chunk = u64::from(dict).max(16 * 1024 * 1024);
     let mut opts = Lzma2Options::from_level_mt(u32::from(level), threads.max(1), chunk);
     opts.set_dictionary_size(dict);
@@ -302,9 +346,34 @@ fn aes_method(password: &str) -> EncoderConfiguration {
 fn push_sources(
     writer: &mut sevenz_rust2::ArchiveWriter<File>,
     sources: &[Source],
+    solid_block: u64,
     ctl: &JobCtl,
 ) -> Result<()> {
-    const SOLID_TARGET: u64 = 64 * 1024 * 1024;
+    // A solid block of zero means every file gets its own block.
+    if solid_block == 0 {
+        for src in sources {
+            ctl.check()?;
+            if src.kind == EntryKind::Directory {
+                continue;
+            }
+            let file = File::open(&src.path).map_err(|e| Error::io(&src.path, e))?;
+            let size = file
+                .metadata()
+                .map(|m| m.len())
+                .map_err(|e| Error::io(&src.path, e))?;
+            if size == 0 {
+                continue;
+            }
+            let mut entry = ArchiveEntry::new_file(&src.name);
+            entry.size = size;
+            writer
+                .push_archive_entry(entry, Some(file))
+                .map_err(|e| map_error(e, false))?;
+        }
+        push_plain_entries(writer, sources, ctl)?;
+        return Ok(());
+    }
+    let solid_target = solid_block;
     let mut group_entries: Vec<ArchiveEntry> = Vec::new();
     let mut group_readers: Vec<SourceReader<File>> = Vec::new();
     let mut group_bytes = 0u64;
@@ -321,7 +390,7 @@ fn push_sources(
         if size == 0 {
             continue;
         }
-        if group_bytes + size > SOLID_TARGET && !group_entries.is_empty() {
+        if group_bytes + size > solid_target && !group_entries.is_empty() {
             writer
                 .push_archive_entries(
                     std::mem::take(&mut group_entries),
@@ -341,7 +410,17 @@ fn push_sources(
             .push_archive_entries(group_entries, group_readers)
             .map_err(|e| map_error(e, false))?;
     }
+    push_plain_entries(writer, sources, ctl)
+}
+
+/// Directories and empty files, which never belong to a solid block.
+fn push_plain_entries(
+    writer: &mut sevenz_rust2::ArchiveWriter<File>,
+    sources: &[Source],
+    ctl: &JobCtl,
+) -> Result<()> {
     for src in sources {
+        ctl.check()?;
         if src.kind == EntryKind::Directory {
             writer
                 .push_archive_entry(ArchiveEntry::new_directory(&src.name), None::<File>)
@@ -366,9 +445,10 @@ fn create_inner(
     options: &CreateOptions,
     ctl: &JobCtl,
 ) -> Result<()> {
+    validate_options(options.dictionary, options.solid_block, options.threads)?;
     let level = options.level.unwrap_or(5).min(9);
     let mut writer = sevenz_rust2::ArchiveWriter::create(dest).map_err(|e| map_error(e, false))?;
-    let mut methods = content_methods(level, ctl);
+    let mut methods = content_methods(level, options.dictionary, options.threads, ctl);
     if let Some(pwd) = &options.password {
         methods.push(aes_method(pwd));
         writer.set_encrypt_header(options.encrypt_names);
@@ -376,7 +456,12 @@ fn create_inner(
         writer.set_encrypt_header(false);
     }
     writer.set_content_methods(methods);
-    push_sources(&mut writer, sources, ctl)?;
+    push_sources(
+        &mut writer,
+        sources,
+        options.solid_block.unwrap_or(64 * 1024 * 1024),
+        ctl,
+    )?;
     writer.finish().map_err(|e| Error::io(dest, e))?;
     Ok(())
 }
@@ -412,6 +497,7 @@ pub(super) fn update(
 ) -> Result<super::update::UpdateReport> {
     use super::update as upd;
 
+    validate_options(options.dictionary, options.solid_block, options.threads)?;
     let pwd_given = options.password.is_some();
     let pwd_str = options.password.as_deref().unwrap_or("");
 
@@ -434,8 +520,7 @@ pub(super) fn update(
     }
 
     let pwd = Password::new(pwd_str);
-    let reader = sevenz_rust2::ArchiveReader::open(dest, pwd.clone())
-        .map_err(|e| map_error(e, pwd_given))?;
+    let reader = open_with(dest, pwd.clone()).map_err(|e| map_error(e, pwd_given))?;
     let archive = reader.archive().clone();
     // Close the reader: Windows will not let the final rename replace a file still open here.
     drop(reader);
@@ -470,7 +555,7 @@ pub(super) fn update(
         let level = options.level.unwrap_or(5).min(9);
         let mut writer =
             sevenz_rust2::ArchiveWriter::create(&tmp).map_err(|e| map_error(e, false))?;
-        let mut methods = content_methods(level, ctl);
+        let mut methods = content_methods(level, options.dictionary, options.threads, ctl);
         if encrypted {
             // The archive is encrypted, so new and re-encoded blocks must be too. A password
             // given for a plain archive is used only to open it, never to encrypt new data.
@@ -575,7 +660,12 @@ pub(super) fn update(
                 .map_err(|e| map_error(e, pwd_given))?;
         }
 
-        push_sources(&mut writer, &plan.adds, ctl)?;
+        push_sources(
+            &mut writer,
+            &plan.adds,
+            options.solid_block.unwrap_or(64 * 1024 * 1024),
+            ctl,
+        )?;
         writer.finish().map_err(|e| Error::io(&tmp, e))?;
         upd::verify_for(&tmp, &plan.expected, options.password.as_deref())?;
         upd::finish_for(&tmp, dest)?;

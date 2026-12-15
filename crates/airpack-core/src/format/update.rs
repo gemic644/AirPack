@@ -53,6 +53,12 @@ pub struct UpdateOptions {
     pub encrypt_names: bool,
     /// Compression level for new or re-encoded data.
     pub level: Option<u8>,
+    /// Dictionary size for new or re-encoded blocks (7z).
+    pub dictionary: Option<u32>,
+    /// Solid block size for newly added files (7z).
+    pub solid_block: Option<u64>,
+    /// Encoder threads for new or re-encoded blocks (7z).
+    pub threads: Option<u32>,
 }
 
 /// The plan shared by the backends, derived from the current listing and the changes.
