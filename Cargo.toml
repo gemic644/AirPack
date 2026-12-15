@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/airpack-core", "crates/airpack-cli", "crates/airpack-app", "crates/airpack-shell"]
+members = ["crates/airpack-core", "crates/airpack-cli", "crates/airpack-app", "crates/airpack-shell", "crates/airpack-release"]
 
 [workspace.package]
-version = "0.1.0"
+version = "2026.1215.1"
 edition = "2024"
 rust-version = "1.93"
 license = "MIT OR Apache-2.0"
@@ -11,6 +11,9 @@ publish = false
 
 [workspace.dependencies]
 airpack-core = { path = "crates/airpack-core" }
+base64 = "0.22"
+minisign = { version = "0.7.9", default-features = false }
+minisign-verify = "0.2.5"
 
 zip = { version = "9.9.0", default-features = false, features = ["deflate", "aes-crypto", "time"] }
 sevenz-rust2 = { version = "0.28.0", default-features = false, features = ["compress", "aes256", "ppmd", "bzip2", "util"] }

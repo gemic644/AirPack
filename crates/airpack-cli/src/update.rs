@@ -1,21 +1,30 @@
-//! Checking and applying updates from a signed-by-hash manifest.
+//! Checking and applying updates from a signed manifest.
 //!
-//! Manifest (JSON): `{"version": "0.2.0", "url": "https://…/AirPack.zip", "sha256": "…",
-//! "notes": "…"}`. The zip holds the programs by name (`airpack.exe`, `airpack-app.exe`,
-//! and optionally `airpack_shell.dll`). The SHA-256 is checked before anything is written.
-//! URLs are fetched with `curl`, which Windows 10+ and common Linux systems ship.
+//! Manifest (JSON): `{"version": "2026.1215.1", "url": "AirPack-2026.1215.1.zip",
+//! "sha256": "…", "notes": "…"}`. The zip holds the programs by name (`airpack.exe`,
+//! `airpack-app.exe`, and optionally `airpack_shell.dll`). Next to the zip is a minisign
+//! signature (`<zip>.minisig`) whose trusted comment names the file and version. Both the
+//! SHA-256 and the signature (checked against the public keys below) must match before
+//! anything is written. URLs are fetched with `curl`, which Windows 10+ and common Linux
+//! systems ship.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use airpack_core::{Error, Result};
+use minisign_verify::{PublicKey, Signature};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+
+/// Public minisign keys for AirPack updates. The matching unencrypted secret key is
+/// `MINISIGN_SECRET_KEY` in the release workflow, never in this repository. While a key is
+/// being replaced, both the old and the new key can be listed here.
+const UPDATE_KEYS: [&str; 1] = ["RWQ4+JqaQvnHSLfcXQziz+I8fjZqVFj5qH7RBtGKumenV8IQLzHlJD/l"];
 
 /// One release, as published.
 #[derive(Debug, Deserialize)]
 pub struct Manifest {
-    /// Version being offered, for example `0.2.0`.
+    /// Version being offered, for example `2026.1215.1`.
     pub version: String,
     /// Where the zip lives; absolute, or relative to the manifest file.
     pub url: String,
@@ -86,26 +95,23 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
     a > b
 }
 
-fn sha256_file(path: &Path) -> Result<String> {
+fn sha256_hex(data: &[u8]) -> String {
     use std::fmt::Write as _;
-    let mut file = std::fs::File::open(path).map_err(|e| Error::io(path, e))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        let n = file.read(&mut buffer).map_err(|e| Error::io(path, e))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buffer[..n]);
-    }
+    let digest = Sha256::digest(data);
     let mut hex = String::with_capacity(64);
-    for byte in hasher.finalize() {
+    for byte in digest {
         let _ = write!(hex, "{byte:02x}");
     }
-    Ok(hex)
+    hex
 }
 
-fn artifact(manifest: &Manifest, source: &str) -> Result<(PathBuf, bool)> {
+struct Artifact {
+    path: PathBuf,
+    signature_url: Option<String>,
+    cleanup: bool,
+}
+
+fn artifact(manifest: &Manifest, source: &str) -> Result<Artifact> {
     let source_is_url = source.starts_with("http://") || source.starts_with("https://");
     let url = if manifest.url.starts_with("http://") || manifest.url.starts_with("https://") {
         Some(manifest.url.clone())
@@ -126,33 +132,130 @@ fn artifact(manifest: &Manifest, source: &str) -> Result<(PathBuf, bool)> {
         curl(&url, Some(&path))?;
         // Keep the file; the caller removes it after applying.
         std::mem::forget(temp);
-        return Ok((path, true));
+        return Ok(Artifact {
+            path,
+            signature_url: Some(format!("{url}.minisig")),
+            cleanup: true,
+        });
     }
     let path = Path::new(&manifest.url);
-    if path.is_absolute() {
-        return Ok((path.to_path_buf(), false));
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        let base = Path::new(source)
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        base.join(path)
+    };
+    Ok(Artifact {
+        path,
+        signature_url: None,
+        cleanup: false,
+    })
+}
+
+fn asset_name(url: &str) -> String {
+    url.rsplit(['/', '\\']).next().unwrap_or(url).to_string()
+}
+
+fn signature_path(artifact: &Path) -> PathBuf {
+    let mut name = artifact
+        .file_name()
+        .map(|name| name.to_os_string())
+        .unwrap_or_else(|| "AirPack.zip".into());
+    name.push(".minisig");
+    artifact.with_file_name(name)
+}
+
+fn load_signature(artifact: &Artifact) -> Result<String> {
+    if let Some(url) = &artifact.signature_url {
+        let bytes = curl(url, None).map_err(|e| {
+            Error::VerificationFailed(format!("could not fetch update signature {url}: {e}"))
+        })?;
+        return String::from_utf8(bytes)
+            .map_err(|_| Error::VerificationFailed("update signature is not UTF-8".into()));
     }
-    let base = Path::new(source)
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    Ok((base.join(path), false))
+    let path = signature_path(&artifact.path);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Error::VerificationFailed(
+            format!("missing update signature {}", path.display()),
+        )),
+        Err(e) => Err(Error::io(&path, e)),
+    }
+}
+
+fn verify_signature(
+    keys: &[&str],
+    data: &[u8],
+    text: &str,
+    asset: &str,
+    version: &str,
+) -> Result<()> {
+    let Ok(signature) = Signature::decode(text) else {
+        return Err(Error::VerificationFailed(
+            "the update signature is not a valid minisign signature".into(),
+        ));
+    };
+    let signed = keys
+        .iter()
+        .filter_map(|key| PublicKey::from_base64(key).ok())
+        .any(|key| key.verify(data, &signature, false).is_ok());
+    if !signed {
+        return Err(Error::VerificationFailed(
+            "the update signature is not from an AirPack update key".into(),
+        ));
+    }
+    let field = |name: &str| {
+        signature
+            .trusted_comment()
+            .split_whitespace()
+            .find_map(|part| part.strip_prefix(name))
+    };
+    let same_file = field("file:").is_some_and(|file| file.eq_ignore_ascii_case(asset));
+    let same_version = field("version:") == Some(version);
+    if same_file && same_version {
+        Ok(())
+    } else {
+        Err(Error::VerificationFailed(
+            "the update signature is for another file or version".into(),
+        ))
+    }
 }
 
 /// Applies an update to `target`, which defaults to the folder of the running program.
 pub fn apply(manifest: &Manifest, source: &str, target: Option<&Path>) -> Result<Vec<PathBuf>> {
+    apply_with(manifest, source, target, &UPDATE_KEYS)
+}
+
+fn apply_with(
+    manifest: &Manifest,
+    source: &str,
+    target: Option<&Path>,
+    keys: &[&str],
+) -> Result<Vec<PathBuf>> {
     if manifest.sha256.trim().is_empty() {
         return Err(Error::NotSupported("the manifest has no SHA-256".into()));
     }
-    let (artifact, cleanup) = artifact(manifest, source)?;
+    let artifact = artifact(manifest, source)?;
     let result = (|| -> Result<Vec<PathBuf>> {
-        let actual = sha256_file(&artifact)?;
+        let signature = load_signature(&artifact)?;
+        let data = std::fs::read(&artifact.path).map_err(|e| Error::io(&artifact.path, e))?;
+        let actual = sha256_hex(&data);
         if !actual.eq_ignore_ascii_case(manifest.sha256.trim()) {
             return Err(Error::VerificationFailed(format!(
                 "SHA-256 is {actual}, manifest says {}",
                 manifest.sha256.trim()
             )));
         }
+        verify_signature(
+            keys,
+            &data,
+            &signature,
+            &asset_name(&manifest.url),
+            manifest.version.trim(),
+        )?;
         let target = match target {
             Some(p) => p.to_path_buf(),
             None => std::env::current_exe()
@@ -162,7 +265,7 @@ pub fn apply(manifest: &Manifest, source: &str, target: Option<&Path>) -> Result
         };
         std::fs::create_dir_all(&target).map_err(|e| Error::io(&target, e))?;
 
-        let file = std::fs::File::open(&artifact).map_err(|e| Error::io(&artifact, e))?;
+        let file = std::fs::File::open(&artifact.path).map_err(|e| Error::io(&artifact.path, e))?;
         let mut zip = zip::ZipArchive::new(file).map_err(Error::Zip)?;
         let wanted: &[&str] = if cfg!(windows) {
             &["airpack.exe", "airpack-app.exe", "airpack_shell.dll"]
@@ -185,7 +288,7 @@ pub fn apply(manifest: &Manifest, source: &str, target: Option<&Path>) -> Result
             let mut data = Vec::new();
             entry
                 .read_to_end(&mut data)
-                .map_err(|e| Error::io(&artifact, e))?;
+                .map_err(|e| Error::io(&artifact.path, e))?;
             let temp = target.join(format!("{name}.new"));
             std::fs::write(&temp, &data).map_err(|e| Error::io(&temp, e))?;
             #[cfg(unix)]
@@ -246,8 +349,189 @@ pub fn apply(manifest: &Manifest, source: &str, target: Option<&Path>) -> Result
         }
         Ok(written)
     })();
-    if cleanup {
-        let _ = std::fs::remove_file(&artifact);
+    if artifact.cleanup {
+        let _ = std::fs::remove_file(&artifact.path);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write as _;
+
+    struct TestKey {
+        public: String,
+        secret: minisign::SecretKey,
+    }
+
+    impl TestKey {
+        fn new() -> Self {
+            let pair = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+            Self {
+                public: pair.pk.to_base64(),
+                secret: pair.sk,
+            }
+        }
+
+        fn sign(&self, data: &[u8], asset: &str, version: &str) -> String {
+            minisign::sign(
+                None,
+                &self.secret,
+                std::io::Cursor::new(data),
+                Some(&format!("file:{asset} version:{version}")),
+                Some("test signature"),
+            )
+            .unwrap()
+            .to_string()
+        }
+    }
+
+    fn program_names() -> (&'static str, &'static str) {
+        if cfg!(windows) {
+            ("airpack.exe", "airpack-app.exe")
+        } else {
+            ("airpack", "airpack-app")
+        }
+    }
+
+    #[test]
+    fn built_in_keys_parse() {
+        assert!(
+            UPDATE_KEYS
+                .iter()
+                .all(|key| PublicKey::from_base64(key).is_ok())
+        );
+    }
+
+    #[test]
+    fn compares_date_versions() {
+        assert!(is_newer("2026.1215.1", "0.1.0"));
+        assert!(is_newer("2026.1215.2", "2026.1215.1"));
+        assert!(is_newer("2026.1215.10", "2026.1215.9"));
+        assert!(is_newer("2027.105.1", "2026.1215.1"));
+        assert!(!is_newer("2026.1215.1", "2026.1215.1"));
+    }
+
+    #[test]
+    fn verifies_signature_file_and_version() {
+        let key = TestKey::new();
+        let keys = [key.public.as_str()];
+        let data = b"payload";
+        let signature = key.sign(data, "AirPack-2026.1215.2.zip", "2026.1215.2");
+        assert!(
+            verify_signature(
+                &keys,
+                data,
+                &signature,
+                "AirPack-2026.1215.2.zip",
+                "2026.1215.2"
+            )
+            .is_ok()
+        );
+        assert!(
+            verify_signature(
+                &keys,
+                b"payload!",
+                &signature,
+                "AirPack-2026.1215.2.zip",
+                "2026.1215.2"
+            )
+            .is_err()
+        );
+        assert!(verify_signature(&keys, data, &signature, "other.zip", "2026.1215.2").is_err());
+        assert!(
+            verify_signature(
+                &keys,
+                data,
+                &signature,
+                "AirPack-2026.1215.2.zip",
+                "2026.1215.1"
+            )
+            .is_err()
+        );
+        assert!(
+            verify_signature(
+                &keys,
+                data,
+                "<html>404</html>",
+                "AirPack-2026.1215.2.zip",
+                "2026.1215.2"
+            )
+            .is_err()
+        );
+        let other = TestKey::new();
+        assert!(
+            verify_signature(
+                &[other.public.as_str()],
+                data,
+                &signature,
+                "AirPack-2026.1215.2.zip",
+                "2026.1215.2"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn applies_a_signed_update_and_refuses_a_missing_or_mismatched_signature() {
+        let key = TestKey::new();
+        let keys = [key.public.as_str()];
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let (cli_name, gui_name) = program_names();
+        let zip_path = root.join("AirPack-2026.1215.2.zip");
+        {
+            let file = std::fs::File::create(&zip_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let options: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default();
+            zip.start_file(cli_name, options).unwrap();
+            zip.write_all(b"new-cli").unwrap();
+            zip.start_file(gui_name, options).unwrap();
+            zip.write_all(b"new-gui").unwrap();
+            zip.finish().unwrap();
+        }
+        let data = std::fs::read(&zip_path).unwrap();
+        let manifest = Manifest {
+            version: "2026.1215.2".into(),
+            url: zip_path.to_string_lossy().into_owned(),
+            sha256: sha256_hex(&data),
+            notes: String::new(),
+        };
+        let signature_path = root.join("AirPack-2026.1215.2.zip.minisig");
+        std::fs::write(
+            &signature_path,
+            key.sign(&data, "AirPack-2026.1215.2.zip", "2026.1215.2"),
+        )
+        .unwrap();
+        let target = root.join("target");
+        let written = apply_with(&manifest, "manifest.json", Some(&target), &keys).unwrap();
+        assert_eq!(written.len(), 2);
+        assert_eq!(std::fs::read(target.join(cli_name)).unwrap(), b"new-cli");
+        assert_eq!(std::fs::read(target.join(gui_name)).unwrap(), b"new-gui");
+
+        std::fs::write(target.join(cli_name), b"keep").unwrap();
+        let bad_hash = Manifest {
+            version: manifest.version.clone(),
+            url: manifest.url.clone(),
+            sha256: "0".repeat(64),
+            notes: String::new(),
+        };
+        let error = apply_with(&bad_hash, "manifest.json", Some(&target), &keys).unwrap_err();
+        assert!(matches!(error, Error::VerificationFailed(_)));
+        assert_eq!(std::fs::read(target.join(cli_name)).unwrap(), b"keep");
+        std::fs::remove_file(&signature_path).unwrap();
+        let error = apply_with(&manifest, "manifest.json", Some(&target), &keys).unwrap_err();
+        assert!(matches!(error, Error::VerificationFailed(_)));
+        assert_eq!(std::fs::read(target.join(cli_name)).unwrap(), b"keep");
+
+        std::fs::write(
+            &signature_path,
+            key.sign(&data, "AirPack-2026.1215.2.zip", "2026.1215.1"),
+        )
+        .unwrap();
+        let error = apply_with(&manifest, "manifest.json", Some(&target), &keys).unwrap_err();
+        assert!(matches!(error, Error::VerificationFailed(_)));
+        assert_eq!(std::fs::read(target.join(cli_name)).unwrap(), b"keep");
+    }
 }

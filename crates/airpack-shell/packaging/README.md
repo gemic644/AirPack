@@ -7,16 +7,30 @@ the Windows 11 top-level menu rather than under "Show more options".
 ## Build on Windows
 
 Requirements: Rust toolchain, Windows 10/11 SDK (`MakeAppx.exe`, `SignTool.exe`), and cargo on
-`PATH`.
+`PATH`. The script finds the SDK tools under `Windows Kits\10\bin` when they are not on `PATH`.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File crates\airpack-shell\packaging\build-msix.ps1 -Sign
 ```
 
 That builds the release binaries, lays out the package, signs it with a self-signed
-certificate, and prints the install command. Trust `out\AirPack.cer` in **Trusted People** first,
-then `Add-AppxPackage out\AirPack.msix`. Developer Mode can install an unsigned package with
-`Add-AppxPackage -AllowUnsigned`.
+certificate, and prints the install command. In an elevated PowerShell, import
+`out\AirPack.cer` into the local machine's Trusted People store, then run
+`Add-AppxPackage out\AirPack.msix`:
+
+```powershell
+Import-Certificate -FilePath out\AirPack.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+Add-AppxPackage out\AirPack.msix
+```
+
+Developer Mode can install an unsigned package with `Add-AppxPackage -AllowUnsigned`. Pass
+`-OutDir <dir>` to write the outputs somewhere other than `out`.
+
+The release workflow (`.github/workflows/release.yml`) runs this script with `-Sign` and publishes
+the versioned `.msix` and `.cer`. The package version comes from `AppxManifest.xml`, which
+`scripts/set-version.ps1` updates from the release tag (three numeric parts plus `.0`). For public
+distribution, sign with a trusted code-signing certificate whose Subject matches the manifest's
+`Publisher` instead of the self-signed certificate.
 
 ## What is registered
 

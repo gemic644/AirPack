@@ -287,7 +287,7 @@ fn install_and_uninstall_are_per_user() {
 }
 
 #[test]
-fn self_update_checks_hash_and_replaces_programs() {
+fn self_update_checks_manifest_and_refuses_unsigned_updates() {
     use sha2::Digest;
     use std::io::Write as _;
 
@@ -333,45 +333,28 @@ fn self_update_checks_hash_and_replaces_programs() {
     let manifest = root.join("manifest.json");
     fs::write(
         &manifest,
-        format!(r#"{{"version":"9.9.9","url":"artifact.zip","sha256":"{sha}","notes":"test"}}"#),
-    )
-    .unwrap();
-    let bad = root.join("bad.json");
-    fs::write(
-        &bad,
         format!(
-            r#"{{"version":"9.9.9","url":"artifact.zip","sha256":"{}"}}"#,
-            "0".repeat(64)
+            r#"{{"version":"9999.1231.1","url":"artifact.zip","sha256":"{sha}","notes":"test"}}"#
         ),
     )
     .unwrap();
-
     let out = airpack()
         .current_dir(root)
         .args(["self-update", "check", "manifest.json"])
         .output()
         .unwrap();
     assert!(out.status.success());
-    assert!(String::from_utf8_lossy(&out.stdout).contains("9.9.9"));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("9999.1231.1"));
+    assert!(stdout.contains("newer: true"));
 
-    ok(airpack().current_dir(root).args([
-        "self-update",
-        "apply",
-        "manifest.json",
-        "-o",
-        target.to_str().unwrap(),
-        "-y",
-    ]));
-    assert_eq!(fs::read(target.join(cli_name)).unwrap(), b"new-cli");
-    assert_eq!(fs::read(target.join(gui_name)).unwrap(), b"new-gui");
-
-    fs::write(target.join(cli_name), b"keep").unwrap();
+    // An update without a minisign signature is refused before anything is replaced.
     let failed = airpack()
         .current_dir(root)
         .args([
             "self-update",
             "apply",
-            "bad.json",
+            "manifest.json",
             "-o",
             target.to_str().unwrap(),
             "-y",
@@ -379,5 +362,30 @@ fn self_update_checks_hash_and_replaces_programs() {
         .output()
         .unwrap();
     assert!(!failed.status.success());
-    assert_eq!(fs::read(target.join(cli_name)).unwrap(), b"keep");
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(stderr.contains("signature"), "stderr: {stderr}");
+    assert_eq!(fs::read(target.join(cli_name)).unwrap(), b"old-cli");
+    assert_eq!(fs::read(target.join(gui_name)).unwrap(), b"old-gui");
+
+    // A file that is not a signature is refused too.
+    fs::write(
+        root.join("artifact.zip.minisig"),
+        b"not a minisign signature",
+    )
+    .unwrap();
+    let failed = airpack()
+        .current_dir(root)
+        .args([
+            "self-update",
+            "apply",
+            "manifest.json",
+            "-o",
+            target.to_str().unwrap(),
+            "-y",
+        ])
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    assert_eq!(fs::read(target.join(cli_name)).unwrap(), b"old-cli");
+    assert_eq!(fs::read(target.join(gui_name)).unwrap(), b"old-gui");
 }

@@ -1,1 +1,4 @@
 /target
+/crates/airpack-shell/packaging/out/
+minisign.key
+*.pfx

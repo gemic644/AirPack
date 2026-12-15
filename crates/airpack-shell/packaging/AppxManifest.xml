@@ -9,7 +9,7 @@
   xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
   IgnorableNamespaces="uap uap10 rescap com desktop4 desktop5">
 
-  <Identity Name="AirPack" Publisher="CN=AirPack" Version="0.1.0.0" ProcessorArchitecture="x64" />
+  <Identity Name="AirPack" Publisher="CN=AirPack" Version="2026.1215.1.0" ProcessorArchitecture="x64" />
 
   <Properties>
     <DisplayName>AirPack</DisplayName>
@@ -27,7 +27,7 @@
   </Resources>
 
   <Applications>
-    <Application Id="AirPack" Executable="airpack-app.exe" EntryPoint="Windows.FullTrustApplication"
+    <Application Id="AirPack" Executable="airpack-app.exe"
                  uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
       <uap:VisualElements DisplayName="AirPack" Description="打开、创建和更新归档"
                           BackgroundColor="transparent"
