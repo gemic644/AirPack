@@ -15,6 +15,9 @@
 #![warn(missing_docs)]
 
 use std::path::{Path, PathBuf};
+
+mod install;
+mod update;
 use std::process::ExitCode;
 
 use airpack_core::format::{
@@ -94,6 +97,9 @@ fn run(args: &[String]) -> Result<u8, Error> {
             Ok(EXIT_OK)
         }
         "sfx" => cmd_sfx(&parsed),
+        "install" => cmd_install(),
+        "uninstall" => cmd_uninstall(),
+        "self-update" | "selfupdate" => cmd_update(&parsed),
         "integrate" => cmd_integrate(),
         "unintegrate" => cmd_unintegrate(),
         other => {
@@ -212,7 +218,7 @@ fn parse(args: &[String]) -> Result<Args, Error> {
 }
 
 fn split_flag(rest: &str) -> (&str, Option<&str>) {
-    match rest.find(['=', ':']) {
+    match rest.find('=') {
         Some(i) => (&rest[..i], Some(&rest[i + 1..])),
         None => {
             // Longest known switch first, so -mhe=on is not read as -m.
@@ -754,6 +760,62 @@ fn cmd_sfx(a: &Args) -> Result<u8, Error> {
     Ok(EXIT_OK)
 }
 
+fn cmd_update(a: &Args) -> Result<u8, Error> {
+    let action = a
+        .archive
+        .as_ref()
+        .and_then(|p| p.to_str())
+        .ok_or_else(|| usage("update needs check or apply"))?;
+    let source = a
+        .files
+        .first()
+        .and_then(|p| p.to_str())
+        .ok_or_else(|| usage("update needs a manifest path or URL"))?;
+    let manifest = update::load(source)?;
+    let current = env!("CARGO_PKG_VERSION");
+    if action == "check" {
+        println!("current: {current}");
+        println!("available: {}", manifest.version);
+        println!("newer: {}", update::is_newer(&manifest.version, current));
+        if !manifest.notes.is_empty() {
+            println!("notes: {}", manifest.notes);
+        }
+        return Ok(EXIT_OK);
+    }
+    if action != "apply" {
+        return Err(usage("update needs check or apply"));
+    }
+    if !update::is_newer(&manifest.version, current) && !a.yes {
+        println!(
+            "Already up to date ({current}). Pass -y to reinstall {} anyway.",
+            manifest.version
+        );
+        return Ok(EXIT_OK);
+    }
+    if !a.yes {
+        return Err(usage(
+            "update apply replaces the programs; pass -y to confirm",
+        ));
+    }
+    let written = update::apply(&manifest, source, a.out.as_deref())?;
+    for path in written {
+        println!("updated {}", path.display());
+    }
+    Ok(EXIT_OK)
+}
+
+fn cmd_install() -> Result<u8, Error> {
+    let dir = install::install()?;
+    println!("Everything is Ok: installed to {}", dir.display());
+    Ok(EXIT_OK)
+}
+
+fn cmd_uninstall() -> Result<u8, Error> {
+    install::uninstall()?;
+    println!("Everything is Ok: uninstalled");
+    Ok(EXIT_OK)
+}
+
 fn cmd_integrate() -> Result<u8, Error> {
     shell::integrate().map_err(|e| Error::io("<shell integration>", e))?;
     println!("Everything is Ok: shell integration installed");
@@ -828,6 +890,9 @@ Commands:
   i, info      Show supported formats
   version      Print the version
   sfx          Build a self-extracting executable: sfx out.exe archive.7z
+  install      Copy the programs to the per-user folder and register the shell verbs
+  uninstall    Remove them
+  self-update  check <manifest> | apply <manifest> [-o dir] [-y]: update the programs
   integrate    Add context-menu entries and file associations for the current user
   unintegrate  Remove them
 

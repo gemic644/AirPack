@@ -228,3 +228,156 @@ fn compression_switches_are_validated_and_applied() {
         assert!(!out.status.success(), "{bad} should be rejected");
     }
 }
+
+#[test]
+fn install_and_uninstall_are_per_user() {
+    use std::io::Write as _;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let inst = root.join("inst");
+    let home = root.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let gui = root.join(if cfg!(windows) { "gui.exe" } else { "gui" });
+    fs::write(&gui, b"fake gui").unwrap();
+
+    let mut command = airpack();
+    command
+        .env("AIRPACK_INSTALL_DIR", &inst)
+        .env("AIRPACK_GUI_SOURCE", &gui)
+        .env("HOME", &home)
+        .args(["install"]);
+    ok(&mut command);
+    let cli_name = if cfg!(windows) {
+        "airpack.exe"
+    } else {
+        "airpack"
+    };
+    let gui_name = if cfg!(windows) {
+        "airpack-app.exe"
+    } else {
+        "airpack-app"
+    };
+    assert!(inst.join(cli_name).exists());
+    assert!(inst.join(gui_name).exists());
+    #[cfg(unix)]
+    {
+        let desktop = home.join(".local/share/applications/airpack.desktop");
+        assert!(desktop.exists());
+        let text = fs::read_to_string(&desktop).unwrap();
+        assert!(text.contains(&inst.join(gui_name).display().to_string()));
+    }
+    let _ = std::io::stdout().flush();
+
+    let mut command = airpack();
+    command
+        .env("AIRPACK_INSTALL_DIR", &inst)
+        .env("HOME", &home)
+        .args(["uninstall"]);
+    ok(&mut command);
+    assert!(!inst.exists());
+    #[cfg(unix)]
+    {
+        assert!(
+            !home
+                .join(".local/share/applications/airpack.desktop")
+                .exists()
+        );
+    }
+}
+
+#[test]
+fn self_update_checks_hash_and_replaces_programs() {
+    use sha2::Digest;
+    use std::io::Write as _;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let target = root.join("target");
+    fs::create_dir_all(&target).unwrap();
+    let cli_name = if cfg!(windows) {
+        "airpack.exe"
+    } else {
+        "airpack"
+    };
+    let gui_name = if cfg!(windows) {
+        "airpack-app.exe"
+    } else {
+        "airpack-app"
+    };
+    fs::write(target.join(cli_name), b"old-cli").unwrap();
+    fs::write(target.join(gui_name), b"old-gui").unwrap();
+
+    let zip_path = root.join("artifact.zip");
+    {
+        let file = fs::File::create(&zip_path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let opts: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default();
+        zip.start_file(cli_name, opts).unwrap();
+        zip.write_all(b"new-cli").unwrap();
+        zip.start_file(gui_name, opts).unwrap();
+        zip.write_all(b"new-gui").unwrap();
+        zip.finish().unwrap();
+    }
+    let sha = {
+        let mut hasher = sha2::Sha256::new();
+        hasher.update(fs::read(&zip_path).unwrap());
+        let digest = hasher.finalize();
+        let mut hex = String::new();
+        for byte in digest {
+            use std::fmt::Write as _;
+            let _ = write!(hex, "{byte:02x}");
+        }
+        hex
+    };
+    let manifest = root.join("manifest.json");
+    fs::write(
+        &manifest,
+        format!(r#"{{"version":"9.9.9","url":"artifact.zip","sha256":"{sha}","notes":"test"}}"#),
+    )
+    .unwrap();
+    let bad = root.join("bad.json");
+    fs::write(
+        &bad,
+        format!(
+            r#"{{"version":"9.9.9","url":"artifact.zip","sha256":"{}"}}"#,
+            "0".repeat(64)
+        ),
+    )
+    .unwrap();
+
+    let out = airpack()
+        .current_dir(root)
+        .args(["self-update", "check", "manifest.json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("9.9.9"));
+
+    ok(airpack().current_dir(root).args([
+        "self-update",
+        "apply",
+        "manifest.json",
+        "-o",
+        target.to_str().unwrap(),
+        "-y",
+    ]));
+    assert_eq!(fs::read(target.join(cli_name)).unwrap(), b"new-cli");
+    assert_eq!(fs::read(target.join(gui_name)).unwrap(), b"new-gui");
+
+    fs::write(target.join(cli_name), b"keep").unwrap();
+    let failed = airpack()
+        .current_dir(root)
+        .args([
+            "self-update",
+            "apply",
+            "bad.json",
+            "-o",
+            target.to_str().unwrap(),
+            "-y",
+        ])
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    assert_eq!(fs::read(target.join(cli_name)).unwrap(), b"keep");
+}

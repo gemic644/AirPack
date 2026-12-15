@@ -14,6 +14,8 @@
 | 分卷 | 创建 `name.7z.001` 等分卷；读取时给 `.001` 即自动合并 |
 | 自解压 | 把任意归档追加到程序副本后生成 `setup.exe`；双击后自动解压到程序旁的文件夹 |
 | 系统集成 | Windows 每用户右键菜单（打开、解压到此处、解压到同名文件夹、测试、添加到 7z/zip）；Linux 桌面项与 Nautilus 脚本 |
+| 安装 | `airpack install` 复制到每用户目录并注册集成；`airpack uninstall` 移除 |
+| 自更新 | `airpack self-update` 读取 JSON 清单，校验 SHA-256 后替换程序（本地文件或 HTTP，HTTP 依赖 curl） |
 | Windows 11 一级菜单 | `IExplorerCommand` COM DLL + MSIX 包（`crates/airpack-shell/packaging`），需在 Windows 上用 SDK 构建并签名 |
 | 加密 | 7z 使用 AES-256（密钥拉伸 2^19 轮，可选加密文件名）；zip 使用 AES-256（WinZip AE-2） |
 | 完整性 | `t` 读取每个条目并校验 CRC；RAR 由读取库校验 CRC32/BLAKE2sp |
@@ -83,6 +85,14 @@ airpack l backup.7z.001
 # 自解压：以 airpack-app 为存根，追加归档
 airpack sfx setup.exe backup.7z
 ./setup.exe        # 双击后解压到 setup/ 文件夹
+
+# 每用户安装（复制到 LocalAppData/Programs 或 ~/.local/share，并注册集成）
+airpack install
+airpack uninstall
+
+# 自更新：清单示例见 docs/update-manifest.md
+airpack self-update check https://example.com/AirPack/manifest.json
+airpack self-update apply https://example.com/AirPack/manifest.json -y
 
 # 每用户外壳集成（不需要管理员权限）
 airpack integrate
