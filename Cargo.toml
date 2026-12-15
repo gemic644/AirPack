@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = ["crates/airpack-core", "crates/airpack-cli", "crates/airpack-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+airpack-core = { path = "crates/airpack-core" }
+
+zip = { version = "9.9.0", default-features = false, features = ["deflate", "aes-crypto", "time"] }
+sevenz-rust2 = { version = "0.28.0", default-features = false, features = ["compress", "aes256", "ppmd", "bzip2", "util"] }
+tar = "0.4.46"
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+bzip2 = "0.6.1"
+liblzma = { version = "0.4.9", features = ["parallel"] }
+zstd = "0.14.3"
+rar-reader = "0.1.0"
+sha2 = "0.11.3"
+crc32fast = "1.4"
+thiserror = "2"
+tempfile = "3"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+opt-level = 3
+
+[profile.dev.package."*"]
+opt-level = 2

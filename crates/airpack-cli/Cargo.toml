@@ -1,0 +1,15 @@
+[package]
+name = "airpack-cli"
+description = "AirPack's command line: list, test, extract and create archives"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "airpack"
+path = "src/main.rs"
+
+[dependencies]
+airpack-core.workspace = true

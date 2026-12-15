@@ -1,0 +1,225 @@
+//! Entries and archives as the engine sees them.
+
+use std::time::SystemTime;
+
+/// What an entry is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EntryKind {
+    /// A regular file.
+    File,
+    /// A directory.
+    Directory,
+}
+
+/// One entry in an archive, in archive order.
+#[derive(Debug, Clone)]
+pub struct Entry {
+    /// The path inside the archive, `/` separated, without a leading slash.
+    pub path: String,
+    /// File or directory.
+    pub kind: EntryKind,
+    /// Uncompressed size in bytes (0 for directories).
+    pub size: u64,
+    /// Compressed size in bytes, when the format reports it.
+    pub packed: u64,
+    /// CRC-32, when the format reports it.
+    pub crc: Option<u32>,
+    /// Whether the entry's data is encrypted.
+    pub encrypted: bool,
+    /// The compression method, for display.
+    pub method: Option<String>,
+    /// Last modification time, when the format reports it.
+    pub mtime: Option<SystemTime>,
+}
+
+impl Entry {
+    /// A file entry with only a path and size.
+    pub fn file(path: impl Into<String>, size: u64) -> Self {
+        Entry {
+            path: path.into(),
+            kind: EntryKind::File,
+            size,
+            packed: 0,
+            crc: None,
+            encrypted: false,
+            method: None,
+            mtime: None,
+        }
+    }
+
+    /// A directory entry.
+    pub fn dir(path: impl Into<String>) -> Self {
+        Entry {
+            path: path.into(),
+            kind: EntryKind::Directory,
+            size: 0,
+            packed: 0,
+            crc: None,
+            encrypted: false,
+            method: None,
+            mtime: None,
+        }
+    }
+
+    /// The last path component.
+    pub fn name(&self) -> &str {
+        self.path.rsplit('/').next().unwrap_or(&self.path)
+    }
+}
+
+/// The archive formats the engine can open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FormatId {
+    /// ZIP.
+    Zip,
+    /// 7z.
+    SevenZip,
+    /// Uncompressed tar.
+    Tar,
+    /// gzip-compressed tar.
+    TarGz,
+    /// bzip2-compressed tar.
+    TarBz2,
+    /// xz-compressed tar.
+    TarXz,
+    /// zstd-compressed tar.
+    TarZstd,
+    /// A single gzip stream.
+    Gz,
+    /// A single bzip2 stream.
+    Bz2,
+    /// A single xz stream.
+    Xz,
+    /// A single zstd stream.
+    Zstd,
+    /// RAR, read-only.
+    Rar,
+}
+
+impl FormatId {
+    /// The canonical short name, as used on the command line.
+    pub fn name(self) -> &'static str {
+        match self {
+            FormatId::Zip => "zip",
+            FormatId::SevenZip => "7z",
+            FormatId::Tar => "tar",
+            FormatId::TarGz => "tar.gz",
+            FormatId::TarBz2 => "tar.bz2",
+            FormatId::TarXz => "tar.xz",
+            FormatId::TarZstd => "tar.zst",
+            FormatId::Gz => "gz",
+            FormatId::Bz2 => "bz2",
+            FormatId::Xz => "xz",
+            FormatId::Zstd => "zst",
+            FormatId::Rar => "rar",
+        }
+    }
+
+    /// The usual file suffix, including the dot.
+    pub fn suffix(self) -> &'static str {
+        match self {
+            FormatId::Zip => ".zip",
+            FormatId::SevenZip => ".7z",
+            FormatId::Tar => ".tar",
+            FormatId::TarGz => ".tar.gz",
+            FormatId::TarBz2 => ".tar.bz2",
+            FormatId::TarXz => ".tar.xz",
+            FormatId::TarZstd => ".tar.zst",
+            FormatId::Gz => ".gz",
+            FormatId::Bz2 => ".bz2",
+            FormatId::Xz => ".xz",
+            FormatId::Zstd => ".zst",
+            FormatId::Rar => ".rar",
+        }
+    }
+
+    /// Whether the engine can create this format.
+    pub fn can_create(self) -> bool {
+        matches!(
+            self,
+            FormatId::Zip
+                | FormatId::SevenZip
+                | FormatId::Tar
+                | FormatId::TarGz
+                | FormatId::TarBz2
+                | FormatId::Gz
+                | FormatId::Bz2
+                | FormatId::TarXz
+                | FormatId::TarZstd
+                | FormatId::Xz
+                | FormatId::Zstd
+        )
+    }
+
+    /// The format's capabilities, which drive the UI and the command line.
+    pub fn capabilities(self) -> Capabilities {
+        match self {
+            FormatId::Zip => Capabilities {
+                encryption: true,
+                encrypt_names: false,
+                solid: false,
+                levels: true,
+            },
+            FormatId::SevenZip => Capabilities {
+                encryption: true,
+                encrypt_names: true,
+                solid: true,
+                levels: true,
+            },
+            FormatId::Tar => Capabilities {
+                encryption: false,
+                encrypt_names: false,
+                solid: false,
+                levels: false,
+            },
+            FormatId::TarGz | FormatId::TarBz2 => Capabilities {
+                encryption: false,
+                encrypt_names: false,
+                solid: false,
+                levels: true,
+            },
+            FormatId::TarXz | FormatId::TarZstd => Capabilities {
+                encryption: false,
+                encrypt_names: false,
+                solid: false,
+                levels: true,
+            },
+            FormatId::Gz | FormatId::Bz2 | FormatId::Xz | FormatId::Zstd => Capabilities {
+                encryption: false,
+                encrypt_names: false,
+                solid: false,
+                levels: true,
+            },
+            FormatId::Rar => Capabilities {
+                encryption: false,
+                encrypt_names: false,
+                solid: false,
+                levels: false,
+            },
+        }
+    }
+}
+
+/// What a format can do. The single source of truth for UI toggles and CLI validation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capabilities {
+    /// Whether the format can encrypt data.
+    pub encryption: bool,
+    /// Whether the format can encrypt file names.
+    pub encrypt_names: bool,
+    /// Whether the format can group entries into solid blocks.
+    pub solid: bool,
+    /// Whether the format has compression levels.
+    pub levels: bool,
+}
+
+/// A listed archive: its format and entries, in archive order.
+#[derive(Debug, Clone)]
+pub struct ArchiveInfo {
+    /// The detected format.
+    pub format: FormatId,
+    /// The entries, in archive order.
+    pub entries: Vec<Entry>,
+    /// Whether the archive has entries with duplicate paths (only zip can report this).
+    pub duplicate_names: bool,
+}

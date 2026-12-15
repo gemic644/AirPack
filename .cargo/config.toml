@@ -1,0 +1,6 @@
+[target.x86_64-pc-windows-gnu]
+# Tests and binaries built for Windows run under Wine on the development machine.
+runner = "wine"
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = []

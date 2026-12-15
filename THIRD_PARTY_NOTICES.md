@@ -1,0 +1,31 @@
+# Third-party notices
+
+AirPack is distributed under MIT OR Apache-2.0. It links the following crates; their licences
+apply to their own code.
+
+| Component | Licence | Use |
+|---|---|---|
+| cpui, cpui-render, cpui-icons | Apache-2.0 | Desktop interface and icons |
+| zip | MIT | ZIP read/write |
+| sevenz-rust2 | Apache-2.0 | 7z read/write |
+| lzma-rust2 (through sevenz-rust2 and zip) | Apache-2.0 | LZMA/LZMA2 |
+| tar | MIT OR Apache-2.0 | tar containers |
+| flate2 (miniz_oxide / zlib-rs) | MIT OR Apache-2.0 | gzip/deflate |
+| bzip2 (libbz2-rs-sys) | MIT OR Apache-2.0 | bzip2 |
+| liblzma, liblzma-sys (bundled xz) | MIT OR Apache-2.0; xz is 0BSD | xz |
+| zstd, zstd-sys (bundled zstd) | MIT OR Apache-2.0; zstd is BSD-3-Clause | zstd |
+| rar-reader | BSD-2-Clause | RAR read-only |
+| sha2, crc32fast, thiserror | MIT OR Apache-2.0 | Hashing and errors |
+| windows-sys | MIT OR Apache-2.0 | Windows file replacement |
+
+## Test fixtures
+
+`crates/airpack-core/tests/fixtures/rar5_stored.rar` is libarchive's
+`test_read_format_rar5_stored.rar` (via the rar-reader crate), under libarchive's 2-clause BSD
+licence. See `crates/airpack-core/tests/fixtures/NOTICE.md`.
+
+## Design references
+
+The visual language was informed by Arke (AGPL-3.0-only), but no Arke code, theme file or icon
+was copied. AirPack's palette, spacing, icons and implementation are original; see
+`crates/airpack-app/src/theme.rs`.

@@ -1,1 +1,144 @@
 # AirPack
+
+一个用 Rust 编写的归档工具：命令行与桌面界面，支持创建、解压、测试、更新和浏览多种归档格式。界面使用 [CPUI](https://github.com/DEEIX-AI/cpui) 在 CPU 上渲染，视觉语言参考现代文件管理器（自定义暖中性色底、橙色强调、32 像素行高），但主题、图标和代码全部为本项目原创。
+
+状态：0.1，Linux 与 Windows 均可构建，同一套测试在两个平台运行（Windows 版通过 Wine 运行）。
+
+## 功能
+
+| 能力 | 说明 |
+|---|---|
+| 创建 | 7z、zip、tar、tar.gz、tar.bz2、tar.xz、tar.zst、gz、bz2、xz、zst |
+| 读取与解压 | 以上全部，另加只读的 RAR（RAR 1.5–5，未加密） |
+| 更新 | 向 zip、7z、tar 系列添加、替换、删除、重命名条目 |
+| 加密 | 7z 使用 AES-256（密钥拉伸 2^19 轮，可选加密文件名）；zip 使用 AES-256（WinZip AE-2） |
+| 完整性 | `t` 读取每个条目并校验 CRC；RAR 由读取库校验 CRC32/BLAKE2sp |
+| 安全 | 条目路径校验、禁止符号链接穿越、解压限额、原子替换、写后核对 |
+| 界面 | 打开/浏览归档、筛选、排序、进入目录、解压、新建、追加、删除、重命名、进度与取消、深色模式 |
+| 命令行 | 7-Zip 风格的 `l`/`t`/`x`/`e`/`a`/`u`/`d`/`rn`/`h`，以及 `-t`/`-mx`/`-p`/`-mhe`/`-o`/`-y`/`-slt` |
+
+## 构建
+
+需要 Rust 1.93 或更新版本。xz 与 zstd 使用随 crate 编译的 C 库，因此还需要 C 编译器：
+
+```bash
+cargo build --release -p airpack-cli -p airpack-app
+```
+
+产物：
+
+- `target/release/airpack`：命令行（约 3 MB）
+- `target/release/airpack-app`：桌面界面（约 12 MB）
+
+Windows 交叉构建（GNU 工具链，需要 `x86_64-w64-mingw32-gcc`）：
+
+```bash
+rustup target add x86_64-pc-windows-gnu
+cargo build --release --target x86_64-pc-windows-gnu -p airpack-cli -p airpack-app
+```
+
+产物是 `airpack.exe` 与 `airpack-app.exe`（约 2.9 MB 与 7.1 MB）。
+
+## 命令行
+
+```bash
+# 列出、测试、解压
+airpack l archive.7z
+airpack t archive.7z                 # 校验每个条目
+airpack x archive.7z -oout           # 保留目录结构
+airpack e archive.7z -oout           # 全部放进一个目录
+
+# 创建
+airpack a backup.7z src docs -mx=5
+airpack a photos.zip photos -mx=6
+airpack a single.txt.gz single.txt   # 单流格式只接受一个文件
+
+# 更新已有归档（写临时文件，核对，原子替换）
+airpack a backup.7z new.txt
+airpack d backup.7z old.txt
+airpack rn backup.7z old.txt new.txt
+
+# 加密
+airpack a private.7z src -psecret -mhe=on   # -mhe 只对 7z 有效
+
+# 校验和
+airpack h file.bin
+```
+
+退出码沿用 7-Zip 的约定：`0` 成功，`1` 有警告，`2` 失败，`7` 命令行错误，`255` 已取消。
+
+## 界面
+
+```bash
+airpack-app archive.7z
+```
+
+- 顶部工具栏：打开、解压、新建、添加、删除、改名、测试、深色模式。
+- 路径栏：上一级、归档内面包屑、筛选框。
+- 表格：名称、大小、压缩后、方法；列可排序、可拖动宽度；Ctrl/Shift 多选。
+- 状态栏：格式、条目数、选中数、任务进度与取消。
+- 双击文件夹进入；把文件拖进窗口可直接打开归档。
+
+## 安全模型
+
+归档是不可信输入。本项目对每条都写了实现与测试：
+
+1. **路径校验**：拒绝绝对路径、`..`、盘符、NUL；Windows 上另拒绝保留设备名、非法字符和以点/空格结尾的名字。
+2. **不跟随链接**：Unix 上从目标根逐段 `openat` + `O_NOFOLLOW`；Windows 上逐段检查 reparse point。写入不可能被目录中的符号链接重定向到根之外。
+3. **限额**：默认最多 100 万条目、声明总大小与写出总量各 1 TiB、压缩比上限 10000；超限立即中止。
+4. **更新与覆盖不破坏原文件**：更新写同目录临时文件，重新打开核对条目集合，成功后才替换原文件；创建时若目标已存在，同样先写临时文件并列表校验。失败或取消删除临时文件。Windows 上用 `MoveFileExW` 替换，并先关闭所有源句柄。
+5. **加密默认值**：7z 密钥拉伸设为 2^19（crate 默认是 2^8）；文件名加密由用户显式选择，未选择时显式关闭。
+6. **口令**：只存在于内存与本次任务中，不写入磁盘、日志或配置（库内部会缓存派生密钥直到进程退出，因此不承诺“用后清零”）。
+
+## 已知限制
+
+- RAR 只读，且不读取加密的 RAR。
+- 不支持分卷、自解压归档（SFX）、ISO/CAB/NSIS 等只读格式。
+- 7z 的 BCJ2 过滤器只能读；创建时使用 BCJ 系列中的其它过滤器需显式配置（当前默认 LZMA2）。
+- zip 含重名条目时拒绝打开与更新（库会合并同名条目，继续处理会丢数据）。
+- 界面暂不支持预览、拖出、系统右键菜单集成。
+- 7z 更新时，未受影响的块原样复制；受影响的 solid 块需要解码重压。
+
+## 测试
+
+```bash
+cargo test --workspace
+```
+
+Windows 版用 Wine 运行同一套测试（`.cargo/config.toml` 已把 Wine 配成测试运行器）：
+
+```bash
+cargo test --workspace --target x86_64-pc-windows-gnu
+```
+
+测试覆盖：
+
+- 每种格式的创建、列表、测试、解压与字节级比对；
+- zip/7z 加密与错误口令；
+- 更新：添加、重命名、删除、空文件保留、错误口令不改动原文件；
+- 恶意路径、限额、取消；
+- RAR 只读（使用 libarchive 的公开测试样本，见 `tests/fixtures/NOTICE.md`）；
+- 界面离屏渲染与参考截图（Linux 与 Windows 各一套）。
+
+工程检查：
+
+```bash
+scripts/check.sh
+```
+
+## 结构
+
+```
+crates/
+  airpack-core/   归档引擎：格式后端、安全层、任务与进度、原子更新
+  airpack-cli/    命令行（airpack）
+  airpack-app/    CPUI 桌面界面（airpack-app）
+docs/
+  research-and-plan.md   立项调研与规划
+```
+
+引擎不依赖 CPUI；界面只是它的一个客户端。
+
+## 许可
+
+MIT OR Apache-2.0。第三方组件与测试样本的许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
