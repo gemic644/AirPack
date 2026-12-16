@@ -75,6 +75,16 @@ pub fn install() -> Result<PathBuf> {
     if !same_file(&gui, &target_gui) {
         copy_executable(&gui, &target_gui)?;
     }
+    #[cfg(windows)]
+    {
+        let shell = cli.with_file_name("airpack_shell.dll");
+        if shell.exists() {
+            let target_shell = dir.join("airpack_shell.dll");
+            if !same_file(&shell, &target_shell) {
+                copy_executable(&shell, &target_shell)?;
+            }
+        }
+    }
 
     let status = Command::new(&target_cli)
         .arg("integrate")

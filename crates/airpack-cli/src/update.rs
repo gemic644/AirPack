@@ -2,7 +2,7 @@
 //!
 //! Manifest (JSON): `{"version": "2026.1215.1", "url": "AirPack-2026.1215.1.zip",
 //! "sha256": "…", "notes": "…"}`. The zip holds the programs by name (`airpack.exe`,
-//! `airpack-app.exe`, and optionally `airpack_shell.dll`). Next to the zip is a minisign
+//! `airpack-app.exe`, and `airpack_shell.dll`). Next to the zip is a minisign
 //! signature (`<zip>.minisig`) whose trusted comment names the file and version. Both the
 //! SHA-256 and the signature (checked against the public keys below) must match before
 //! anything is written. URLs are fetched with `curl`, which Windows 10+ and common Linux
@@ -270,7 +270,7 @@ fn apply_with(
         let wanted: &[&str] = if cfg!(windows) {
             &["airpack.exe", "airpack-app.exe", "airpack_shell.dll"]
         } else {
-            &["airpack", "airpack-app", "airpack_shell.dll"]
+            &["airpack", "airpack-app"]
         };
         let mut written = Vec::new();
         let mut staged: Vec<(String, PathBuf)> = Vec::new();

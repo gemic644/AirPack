@@ -15,10 +15,9 @@
 | 更新 | 向 zip、7z、tar 系列添加、替换、删除、重命名条目 |
 | 分卷 | 创建 `name.7z.001` 等分卷；读取时给 `.001` 即自动合并 |
 | 自解压 | 把任意归档追加到程序副本后生成 `setup.exe`；双击后自动解压到程序旁的文件夹 |
-| 系统集成 | Windows 每用户右键菜单（打开、解压到此处、解压到同名文件夹、测试、添加到 7z/zip）；Linux 桌面项与 Nautilus 脚本 |
+| 系统集成 | Windows 每用户右键菜单（用 AirPack 打开、解压到...、解压到当前文件夹、解压到 “文件夹名”、测试归档、添加到 7z/zip 归档，位于“显示更多选项”）；Linux 桌面项与 Nautilus 脚本 |
 | 安装 | `airpack install` 复制到每用户目录并注册集成；`airpack uninstall` 移除 |
 | 自更新 | `airpack self-update` 读取 JSON 清单，校验 SHA-256 与 minisign 签名后替换程序（本地文件或 HTTP，HTTP 依赖 curl） |
-| Windows 11 一级菜单 | `IExplorerCommand` COM DLL + MSIX 包（`crates/airpack-shell/packaging`），需在 Windows 上用 SDK 构建并签名 |
 | 加密 | 7z 使用 AES-256（密钥拉伸 2^19 轮，可选加密文件名）；zip 使用 AES-256（WinZip AE-2） |
 | 完整性 | `t` 读取每个条目并校验 CRC；RAR 由读取库校验 CRC32/BLAKE2sp |
 | 校验和 | `h` 支持 CRC-32、MD5、SHA-1、SHA-256（默认）、SHA-384、SHA-512 |
@@ -49,9 +48,15 @@ cargo build --release --target x86_64-pc-windows-gnu -p airpack-cli -p airpack-a
 
 产物是 `airpack.exe` 与 `airpack-app.exe`（约 2.9 MB 与 7.1 MB）。
 
-Windows 11 一级右键菜单需要额外的 COM DLL 与 MSIX 包，构建和安装步骤见
-`crates/airpack-shell/packaging/README.md`。该包需要在 Windows 上用 Windows SDK 构建并签名，
-并在 Windows 11 上安装验收；Wine 不支持 MSIX 激活。
+Windows 的经典资源管理器右键菜单（“显示更多选项”）需要一个 Shell 扩展 DLL：
+
+```powershell
+cargo build --release -p airpack-shell
+```
+
+生成的 `target\release\airpack_shell.dll` 需要与 `airpack.exe`、`airpack-app.exe` 放在同一目录，
+然后运行 `airpack integrate` 注册到当前用户；发布 zip 已包含这个 DLL。它只使用 HKCU 注册表，
+不需要 MSIX、管理员权限或证书。
 
 ## 命令行
 
@@ -116,7 +121,7 @@ airpack-app archive.7z
 - 双击文件夹进入；双击文件用系统默认程序打开。
 - 选中一个文件时右侧显示预览；在列表上拖动可把该文件拖出到其他程序（Windows/macOS；Linux 受 CPUI 限制不可用）。
 - 把文件拖进窗口可直接打开归档。
-- 安装外壳集成后，可从文件管理器右键用 AirPack 打开、解压、测试。Windows 11 的经典命令位于“显示更多选项”下；一级菜单由 `crates/airpack-shell/packaging` 的 MSIX 安装包提供。
+- 安装外壳集成后，可从文件管理器右键用 AirPack 打开、解压、测试。Windows 11 的菜单命令位于“显示更多选项”下；“解压到 \"文件夹名\"”会按压缩包名称生成目标文件夹。
 
 ## 安全模型
 
@@ -137,7 +142,7 @@ airpack-app archive.7z
 - `.ipa`/`.ipsw` 只做 ZIP 容器解包，不解析或解密其中的 DMG、APFS 与 FairPlay 加密的可执行文件。
 - 7z 的 BCJ2 过滤器只能读；创建时使用 BCJ 系列中的其它过滤器需显式配置（当前默认 LZMA2）。
 - zip 含重名条目时拒绝打开与更新（库会合并同名条目，继续处理会丢数据）。
-- 界面不提供外壳集成的设置；请使用 `airpack integrate` 或 MSIX 安装包注册右键菜单。
+- 界面不提供外壳集成的设置；请使用 `airpack integrate`（或安装后自动调用它）。Windows 11 的右键命令位于“显示更多选项”下。
 - 7z 更新时，未受影响的块原样复制；受影响的 solid 块需要解码重压。
 - 分卷归档与自解压归档只读：要更新需先合并/取出内部归档。
 - 自解压的存根本身就是 AirPack 的界面程序：解压目标固定为程序旁的文件夹，不支持自定义安装脚本或图标。
@@ -154,14 +159,11 @@ airpack-app archive.7z
   （该模式只从 `main` 触发；如果上次运行已经创建了 tag，重跑时请显式填写原版本号）。
 
 工作流在 Linux 与原生 Windows 上执行格式检查、Clippy 和测试，用 `scripts/set-version.ps1`
-把版本写入 `Cargo.toml`、`Cargo.lock` 与 `AppxManifest.xml`（MSIX 使用四段
-`<版本>.0`），然后发布：
+把版本写入 `Cargo.toml` 与 `Cargo.lock`，然后发布：
 
 | 资产 | 说明 |
 |---|---|
 | `AirPack-<版本>-windows-x64.zip` | Windows 便携版，也是 `self-update` 更新包 |
-| `AirPack-<版本>-windows-x64.msix` | Windows 11 安装包，注册一级右键菜单 |
-| `AirPack-<版本>-windows-x64.cer` | MSIX 自签名证书，安装前导入本地计算机的“受信任的人” |
 | `AirPack-<版本>-linux-x64.tar.gz` | Linux 便携版 |
 | `AirPack-<版本>-linux-x64.zip` | Linux `self-update` 更新包 |
 | `manifest.json` / `manifest-linux.json` | Windows / Linux 更新清单 |
@@ -182,21 +184,16 @@ airpack self-update check https://github.com/gemic644/AirPack/releases/latest/do
 airpack self-update apply https://github.com/gemic644/AirPack/releases/latest/download/manifest.json -y
 ```
 
-Linux 使用 `manifest-linux.json`。MSIX 安装后的程序位于受保护的 WindowsApps 目录，
-`self-update` 无法替换它；MSIX 通过同 Identity/Publisher、更高版本的新包升级。安装自签名
-MSIX 前，在管理员 PowerShell 中把对应 `.cer` 导入本地计算机的“受信任的人”，再执行
-`Add-AppxPackage AirPack-<版本>-windows-x64.msix`：
-
-```powershell
-Import-Certificate -FilePath AirPack-2026.1215.1-windows-x64.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
-Add-AppxPackage AirPack-2026.1215.1-windows-x64.msix
-```
+Linux 使用 `manifest-linux.json`。Windows 发布物只提供便携 zip，不需要安装或导入任何证书：解压
+`AirPack-<版本>-windows-x64.zip` 后运行 `airpack install`，会复制程序与 `airpack_shell.dll` 到
+`%LOCALAPPDATA%\Programs\AirPack` 并调用 `airpack integrate` 写入当前用户的注册表动词，
+右键命令出现在 Windows 11 的“显示更多选项”下，不需要管理员权限或导入证书；`airpack uninstall`
+会移除安装目录和右键命令。只想注册右键菜单时也可以直接运行 `airpack integrate`，用
+`airpack unintegrate` 移除。
 
 与 Arke 当前的做法一致，Windows 可执行文件不做 Authenticode 签名；首次运行可能触发
 SmartScreen 提示，开启 Smart App Control 的 Windows 11 可能直接拦截，可通过 SHA-256、
-minisign 签名和 GitHub 构建证明确认文件完整性。MSIX 仍使用自签名证书以满足 Windows
-侧载要求，按上文导入 `.cer` 后安装；如果以后改用受信任的代码签名证书，需保证证书 Subject 与
-`AppxManifest.xml` 的 Publisher 一致。
+minisign 签名和 GitHub 构建证明确认文件完整性。
 
 手工校验 minisign 签名（公钥也可在 `crates/airpack-cli/src/update.rs` 查看）：
 
@@ -209,7 +206,7 @@ minisign -Vm AirPack-2026.1215.1-windows-x64.zip -P RWQ4+JqaQvnHSLfcXQziz+I8fjZq
 `.github/workflows/ci.yml` 在 GitHub Actions 上运行两个任务：
 
 - Linux：格式检查、Clippy `-D warnings`、全部测试、发布构建。
-- Windows（`windows-latest` 原生，不是 Wine）：同一套测试、发布构建、`airpack-shell-probe` COM 探针，以及创建/测试/解压后交给系统 7-Zip 校验的冒烟测试。
+- Windows（`windows-latest` 原生，不是 Wine）：同一套测试、发布构建，以及创建/测试/解压后交给系统 7-Zip 校验的冒烟测试。
 
 像素快照比对在 CI 中跳过（参考图依赖录制机器的字体），其余断言照常执行；本地运行 `scripts/check.sh` 仍会比对快照。
 
@@ -248,7 +245,7 @@ crates/
   airpack-core/   归档引擎：格式后端、安全层、任务与进度、原子更新
   airpack-cli/    命令行（airpack）
   airpack-app/    CPUI 桌面界面（airpack-app）
-  airpack-shell/  Windows 11 右键菜单 COM 服务器与 MSIX 打包
+  airpack-shell/  Windows 经典右键菜单 Shell 扩展（IExplorerCommand）
   airpack-release/ 发布签名与校验工具（minisign）
 docs/
   research-and-plan.md   立项调研与规划
