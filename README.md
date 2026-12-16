@@ -11,7 +11,7 @@
 | 能力 | 说明 |
 |---|---|
 | 创建 | 7z、zip、tar、tar.gz、tar.bz2、tar.xz、tar.zst、gz、bz2、xz、zst |
-| 读取与解压 | 以上全部，另加只读的 RAR（RAR 1.5–5，未加密）、ISO 9660、Windows CAB |
+| 读取与解压 | 以上全部，另加只读的 RAR（RAR 1.5–5，未加密）、ISO 9660、Windows CAB、RPM（含 RPM 6 的 stripped cpio 载荷）、CPIO（newc/crc、odc、旧二进制格式，以及 `.cpio.gz`/`.cpio.bz2`/`.cpio.xz`/`.cpio.zst` 和 initramfs 拼接格式）；iOS 的 `.ipa`/`.ipsw` 是 ZIP 容器，按 ZIP 解压 |
 | 更新 | 向 zip、7z、tar 系列添加、替换、删除、重命名条目 |
 | 分卷 | 创建 `name.7z.001` 等分卷；读取时给 `.001` 即自动合并 |
 | 自解压 | 把任意归档追加到程序副本后生成 `setup.exe`；双击后自动解压到程序旁的文件夹 |
@@ -136,8 +136,10 @@ airpack-app archive.7z
 
 ## 已知限制
 
-- RAR、ISO、CAB 只读；加密的 RAR 不读取。
-- 不支持分卷、自解压归档（SFX）、ISO/CAB/NSIS 等只读格式。
+- RAR、ISO、CAB、RPM、CPIO 只读；加密的 RAR 不读取，RPM 的 OpenPGP 签名不验证（`t` 会核对 RPM 头部与载荷摘要）。
+- 不读取 delta RPM（`.drpm`）；内容与文件名不符的压缩流以内容为准。
+- CPIO/RPM 与 tar 一样跳过符号链接、设备文件和 FIFO；硬链接会按文件内容还原为普通文件。
+- `.ipa`/`.ipsw` 只做 ZIP 容器解包，不解析或解密其中的 DMG、APFS 与 FairPlay 加密的可执行文件。
 - 7z 的 BCJ2 过滤器只能读；创建时使用 BCJ 系列中的其它过滤器需显式配置（当前默认 LZMA2）。
 - zip 含重名条目时拒绝打开与更新（库会合并同名条目，继续处理会丢数据）。
 - 界面不提供外壳集成的设置；请使用 `airpack integrate`（或安装后自动调用它）。Windows 11 的右键命令位于“显示更多选项”下。
@@ -227,6 +229,7 @@ cargo test --workspace --target x86_64-pc-windows-gnu
 - 更新：添加、重命名、删除、空文件保留、错误口令不改动原文件；
 - 恶意路径、限额、取消；
 - RAR 只读（使用 libarchive 的公开测试样本，见 `tests/fixtures/NOTICE.md`）；
+- RPM v4 与 RPM 6（stripped cpio）的列表、校验、解压与硬链接；CPIO 的 newc/crc、odc、新老字节序二进制、压缩与 initramfs 拼接，以及 `.ipa`/`.ipsw` 的 ZIP 解包；
 - 界面离屏渲染与参考截图（Linux 与 Windows 各一套）。
 
 工程检查：

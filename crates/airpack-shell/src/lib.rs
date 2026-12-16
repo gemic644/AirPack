@@ -12,8 +12,8 @@ use std::path::Path;
 
 /// The archive suffixes that get AirPack context-menu commands.
 pub const ARCHIVE_EXTENSIONS: &[&str] = &[
-    "7z", "zip", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "tbz", "xz", "txz", "zst", "tzst",
-    "iso", "cab",
+    "7z", "zip", "ipa", "ipsw", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "tbz", "xz", "txz",
+    "zst", "tzst", "cpio", "rpm", "iso", "cab",
 ];
 
 /// One context-menu command implemented by the DLL.
@@ -146,8 +146,9 @@ pub fn is_archive(path: &Path) -> bool {
 
 /// The folder name used by "extract to <name>": the file name without its archive suffix.
 ///
-/// Compound suffixes such as `.tar.gz` and split-volume `.001` tails are stripped, so
-/// `photos.tar.gz` becomes `photos` and `backup.7z.001` becomes `backup`.
+/// Compound suffixes such as `.tar.gz` and `.cpio.gz` and split-volume `.001` tails are
+/// stripped, so `photos.tar.gz` becomes `photos`, `initrd.cpio.gz` becomes `initrd` and
+/// `backup.7z.001` becomes `backup`.
 pub fn archive_stem(path: &Path) -> String {
     let mut name = path
         .file_name()
@@ -162,7 +163,7 @@ pub fn archive_stem(path: &Path) -> String {
         .unwrap_or_else(|| name.clone());
     if Path::new(&stem)
         .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("tar"))
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("tar") || ext.eq_ignore_ascii_case("cpio"))
         && let Some(inner) = Path::new(&stem).file_stem()
     {
         stem = inner.to_string_lossy().into_owned();
@@ -484,8 +485,11 @@ mod tests {
         assert_eq!(archive_stem(Path::new("a.7z")), "a");
         assert_eq!(archive_stem(Path::new("photos.tar.gz")), "photos");
         assert_eq!(archive_stem(Path::new("photos.tar.bz2")), "photos");
+        assert_eq!(archive_stem(Path::new("photos.cpio.gz")), "photos");
+        assert_eq!(archive_stem(Path::new("initrd.cpio.zst")), "initrd");
         assert_eq!(archive_stem(Path::new("photos.tgz")), "photos");
         assert_eq!(archive_stem(Path::new("backup.7z.001")), "backup");
+        assert_eq!(archive_stem(Path::new("pkg.rpm")), "pkg");
         assert_eq!(archive_stem(Path::new("no-suffix")), "no-suffix");
     }
 
@@ -494,6 +498,11 @@ mod tests {
         assert!(is_archive(Path::new("a.ZIP")));
         assert!(is_archive(Path::new("a.tar.gz")));
         assert!(is_archive(Path::new("a.iso")));
+        assert!(is_archive(Path::new("a.rpm")));
+        assert!(is_archive(Path::new("a.cpio")));
+        assert!(is_archive(Path::new("a.cpio.gz")));
+        assert!(is_archive(Path::new("a.ipa")));
+        assert!(is_archive(Path::new("a.IPSW")));
         assert!(!is_archive(Path::new("a.txt")));
     }
 

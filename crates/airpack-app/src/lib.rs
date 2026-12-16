@@ -19,7 +19,8 @@ use cpui::{Align, App, Appearance, Bitmap, IconName, Options, TableColumn, Ui, W
 use state::{Browser, size_text};
 
 const FILE_FILTERS: &[&str] = &[
-    "7z", "zip", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "tzst",
+    "7z", "zip", "ipa", "ipsw", "rar", "iso", "cab", "rpm", "cpio", "tar", "gz", "tgz", "bz2",
+    "tbz2", "tbz", "xz", "txz", "zst", "tzst",
 ];
 const OPEN_KEY: &str = "open archive";
 const EXTRACT_DEST_KEY: &str = "extract destination";
@@ -956,7 +957,7 @@ impl AirPack {
                 Screen::Empty => {
                     ui.heading("打开归档，或把文件拖进窗口");
                     ui.text(
-                        "支持 7z、zip、rar、iso、cab、tar、tar.gz、tar.bz2、tar.xz、tar.zst、gz、bz2、xz、zst",
+                        "支持 7z、zip、ipa、ipsw、rar、iso、cab、rpm、cpio、cpio.gz、tar、tar.gz、tar.bz2、tar.xz、tar.zst、gz、bz2、xz、zst",
                     )
                     .muted();
                     if ui
@@ -1381,7 +1382,9 @@ impl AirPack {
         {
             self.create.dest = path.display().to_string();
             if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                if let Some(f) = airpack_core::detect::by_suffix(path) {
+                if let Some(f) = airpack_core::detect::by_suffix(path)
+                    && f.can_create()
+                {
                     self.create.format = f;
                 }
                 let _ = ext;
@@ -1507,8 +1510,8 @@ impl AirPack {
 fn file_icon(name: &str) -> IconName {
     let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
-        "7z" | "zip" | "rar" | "tar" | "gz" | "tgz" | "bz2" | "tbz2" | "xz" | "txz" | "zst"
-        | "tzst" => IconName::FileArchive,
+        "7z" | "zip" | "ipa" | "ipsw" | "rar" | "iso" | "cab" | "tar" | "gz" | "tgz" | "bz2"
+        | "tbz2" | "tbz" | "xz" | "txz" | "zst" | "tzst" | "cpio" | "rpm" => IconName::FileArchive,
         "txt" | "md" | "log" | "csv" => IconName::FileText,
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" => IconName::FileImage,
         "rs" | "c" | "h" | "cpp" | "js" | "ts" | "py" | "go" | "json" | "toml" | "yaml" | "yml" => {

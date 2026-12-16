@@ -266,6 +266,12 @@ fn parse_format(s: &str) -> Result<FormatId, Error> {
         "rar" => FormatId::Rar,
         "iso" => FormatId::Iso,
         "cab" => FormatId::Cab,
+        "rpm" => FormatId::Rpm,
+        "cpio" => FormatId::Cpio,
+        "cpio.gz" | "cpgz" => FormatId::CpioGz,
+        "cpio.bz2" | "cpio.bz" => FormatId::CpioBz2,
+        "cpio.xz" => FormatId::CpioXz,
+        "cpio.zst" | "cpio.zstd" => FormatId::CpioZstd,
         other => return Err(usage(&format!("unknown format {other:?}"))),
     })
 }
@@ -399,12 +405,17 @@ fn cmd_extract(a: &Args, ctl: &JobCtl, flatten: bool) -> Result<u8, Error> {
     let selection = if a.files.is_empty() {
         Selection::All
     } else {
-        Selection::Paths(
-            a.files
-                .iter()
-                .map(|p| p.to_string_lossy().replace('\\', "/"))
-                .collect(),
-        )
+        let mut selected = std::collections::BTreeSet::new();
+        for file in &a.files {
+            let raw = file.to_string_lossy().replace('\\', "/");
+            let normalized = raw
+                .trim_start_matches("./")
+                .trim_end_matches('/')
+                .to_string();
+            selected.insert(normalized);
+            selected.insert(raw);
+        }
+        Selection::Paths(selected)
     };
     let report = format::extract(
         path,
@@ -463,7 +474,7 @@ fn cmd_add(a: &Args, ctl: &JobCtl) -> Result<u8, Error> {
             None => airpack_core::detect::by_suffix(&dest).unwrap_or(FormatId::SevenZip),
         }
     };
-    if !format.can_create() {
+    if !existing && !format.can_create() {
         return Err(Error::NotSupported(format!(
             "creating {} is not supported",
             format.name()
@@ -879,6 +890,12 @@ fn cmd_info() -> Result<u8, Error> {
         FormatId::Rar,
         FormatId::Iso,
         FormatId::Cab,
+        FormatId::Rpm,
+        FormatId::Cpio,
+        FormatId::CpioGz,
+        FormatId::CpioBz2,
+        FormatId::CpioXz,
+        FormatId::CpioZstd,
         FormatId::Tar,
         FormatId::TarGz,
         FormatId::TarBz2,
@@ -891,7 +908,7 @@ fn cmd_info() -> Result<u8, Error> {
     ] {
         println!("  {}", f.name());
     }
-    println!("RAR, ISO and CAB are read-only.");
+    println!("RAR, ISO, CAB, RPM and CPIO are read-only.");
     Ok(EXIT_OK)
 }
 
@@ -922,8 +939,11 @@ Commands:
   integrate    Add context-menu entries and file associations for the current user
   unintegrate  Remove them
 
+Read-only formats: rar, iso, cab, rpm, cpio, cpio.gz, cpio.bz2, cpio.xz, cpio.zst;
+ipa and ipsw are read as ZIP archives.
+
 Switches:
-  -t{{format}}    Archive format for creation (7z, zip, tar, tar.gz, tar.bz2, gz, bz2)
+  -t{{format}}    Archive format for creation (7z, zip, tar, tar.gz, tar.bz2, tar.xz, tar.zst, gz, bz2, xz, zst)
   -mx=N         Compression level, 0-9
   -md{{size}}     Dictionary size (7z), e.g. -md=32m
   -ms{{size}}     Solid block size (7z); -ms=off gives one block per file
@@ -1198,7 +1218,7 @@ mod shell {
         let mut f = std::fs::File::create(&desktop)?;
         write!(
             f,
-            "[Desktop Entry]\nType=Application\nName=AirPack\nComment=Open and create archives\nExec=\"{}\" %f\nTerminal=false\nMimeType=application/zip;application/x-7z-compressed;application/vnd.rar;application/x-tar;application/gzip;application/x-bzip2;application/x-xz;application/zstd;\n",
+            "[Desktop Entry]\nType=Application\nName=AirPack\nComment=Open and create archives\nExec=\"{}\" %f\nTerminal=false\nMimeType=application/zip;application/x-7z-compressed;application/vnd.rar;application/x-tar;application/gzip;application/x-bzip2;application/x-xz;application/zstd;application/x-rpm;application/x-cpio;application/x-cpio-compressed;\n",
             gui_path().display()
         )?;
 

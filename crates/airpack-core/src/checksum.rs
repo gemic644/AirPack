@@ -107,7 +107,7 @@ pub fn file(path: &Path, algorithm: Algorithm, ctl: &JobCtl) -> Result<Checksum>
 
 use std::fmt::Write as _;
 
-fn hex(bytes: impl AsRef<[u8]>) -> String {
+pub(crate) fn hex(bytes: impl AsRef<[u8]>) -> String {
     let mut out = String::with_capacity(bytes.as_ref().len() * 2);
     for b in bytes.as_ref() {
         let _ = write!(out, "{b:02x}");

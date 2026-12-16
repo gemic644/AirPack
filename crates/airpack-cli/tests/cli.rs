@@ -1,6 +1,7 @@
 //! Command-line tests: the binary is run as a user would, on Linux and on Windows through Wine.
 
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::process::Command;
 
@@ -388,4 +389,150 @@ fn self_update_checks_manifest_and_refuses_unsigned_updates() {
     assert!(!failed.status.success());
     assert_eq!(fs::read(target.join(cli_name)).unwrap(), b"old-cli");
     assert_eq!(fs::read(target.join(gui_name)).unwrap(), b"old-gui");
+}
+
+fn sample_cpio() -> Vec<u8> {
+    fn entry(out: &mut Vec<u8>, name: &str, mode: u32, data: &[u8]) {
+        let namesize = name.len() + 1;
+        out.extend_from_slice(b"070701");
+        let fields = [
+            1u32,
+            mode,
+            0,
+            0,
+            1,
+            1_700_000_000,
+            data.len() as u32,
+            0,
+            0,
+            0,
+            0,
+            namesize as u32,
+            0,
+        ];
+        for value in fields {
+            out.extend_from_slice(format!("{value:08x}").as_bytes());
+        }
+        out.extend_from_slice(name.as_bytes());
+        out.push(0);
+        while !out.len().is_multiple_of(4) {
+            out.push(0);
+        }
+        out.extend_from_slice(data);
+        while !out.len().is_multiple_of(4) {
+            out.push(0);
+        }
+    }
+    let mut out = Vec::new();
+    entry(&mut out, "./hello.txt", 0o100644, b"hello cpio\n");
+    entry(&mut out, "TRAILER!!!", 0, b"");
+    out
+}
+
+#[test]
+fn cpio_rpm_and_ios_packages_can_be_listed_tested_and_extracted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("sample.cpio"), sample_cpio()).unwrap();
+
+    let out = airpack()
+        .current_dir(root)
+        .args(["l", "sample.cpio"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("hello.txt"), "{stdout}");
+    assert!(stdout.contains("Format: cpio"), "{stdout}");
+    ok(airpack().current_dir(root).args(["t", "sample.cpio"]));
+    ok(airpack()
+        .current_dir(root)
+        .args(["x", "sample.cpio", "-sub"]));
+    assert_eq!(
+        fs::read(root.join("sample/hello.txt")).unwrap(),
+        b"hello cpio\n"
+    );
+
+    let rpm =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../airpack-core/tests/fixtures/hello-v6.rpm");
+    let out = airpack()
+        .current_dir(root)
+        .args(["l", rpm.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("usr/share/hello/dir/hard.txt"), "{stdout}");
+    assert!(stdout.contains("Format: rpm"), "{stdout}");
+    ok(airpack()
+        .current_dir(root)
+        .args(["t", rpm.to_str().unwrap()]));
+    ok(airpack()
+        .current_dir(root)
+        .args(["x", rpm.to_str().unwrap(), "-oout"]));
+    assert_eq!(
+        fs::read(root.join("out/usr/share/hello/dir/a.txt")).unwrap(),
+        b"hello world\n"
+    );
+    assert_eq!(
+        fs::read(root.join("out/usr/share/hello/b.txt")).unwrap(),
+        b"second\n"
+    );
+
+    fs::write(root.join("new.txt"), b"new\n").unwrap();
+    let failed = airpack()
+        .current_dir(root)
+        .args(["a", rpm.to_str().unwrap(), "new.txt"])
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(stderr.contains("not supported"), "{stderr}");
+
+    let failed = airpack()
+        .current_dir(root)
+        .args(["a", "made.cpio", "new.txt"])
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+
+    // IPA and IPSW are ZIP containers; the CLI opens them like any other ZIP.
+    let ipa = root.join("Demo.ipa");
+    {
+        let file = fs::File::create(&ipa).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let opts: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default();
+        zip.start_file("Payload/Demo.app/Info.plist", opts).unwrap();
+        zip.write_all(b"<plist/>").unwrap();
+        zip.finish().unwrap();
+    }
+    let out = airpack()
+        .current_dir(root)
+        .args(["l", "Demo.ipa"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Payload/Demo.app/Info.plist"));
+    ok(airpack().current_dir(root).args(["t", "Demo.ipa"]));
+    ok(airpack()
+        .current_dir(root)
+        .args(["x", "Demo.ipa", "-oipa-out"]));
+    assert_eq!(
+        fs::read(root.join("ipa-out/Payload/Demo.app/Info.plist")).unwrap(),
+        b"<plist/>"
+    );
+
+    let out = airpack().args(["i"]).output().unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for needle in ["rpm", "cpio", "cpio.gz", "read-only"] {
+        assert!(
+            stdout.contains(needle),
+            "info output missing {needle}: {stdout}"
+        );
+    }
 }

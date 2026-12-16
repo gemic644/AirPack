@@ -7,8 +7,9 @@ use std::fs::File;
 use std::io::{Cursor, Read};
 use std::path::Path;
 
+use super::compression::Compression;
 use super::{
-    CreateOptions, Entry, ExtractOptions, ExtractReport, FormatId, JobCtl, Limits, Source,
+    CreateOptions, Entry, ExtractOptions, ExtractReport, FormatId, JobCtl, Limits, Sniffed, Source,
     TestReport, archive_size, pump,
 };
 use crate::error::{Error, Result};
@@ -16,22 +17,46 @@ use crate::model::{ArchiveInfo, EntryKind};
 use crate::safety;
 use crate::safety::Written;
 
+fn base_format(format: FormatId) -> FormatId {
+    match format {
+        FormatId::Gz | FormatId::TarGz | FormatId::CpioGz => FormatId::Gz,
+        FormatId::Bz2 | FormatId::TarBz2 | FormatId::CpioBz2 => FormatId::Bz2,
+        FormatId::Xz | FormatId::TarXz | FormatId::CpioXz => FormatId::Xz,
+        FormatId::Zstd | FormatId::TarZstd | FormatId::CpioZstd => FormatId::Zstd,
+        other => other,
+    }
+}
+
+fn tar_format(base: FormatId) -> FormatId {
+    match base {
+        FormatId::Gz => FormatId::TarGz,
+        FormatId::Bz2 => FormatId::TarBz2,
+        FormatId::Xz => FormatId::TarXz,
+        FormatId::Zstd => FormatId::TarZstd,
+        other => other,
+    }
+}
+
+fn cpio_format(base: FormatId) -> FormatId {
+    match base {
+        FormatId::Gz => FormatId::CpioGz,
+        FormatId::Bz2 => FormatId::CpioBz2,
+        FormatId::Xz => FormatId::CpioXz,
+        FormatId::Zstd => FormatId::CpioZstd,
+        other => other,
+    }
+}
+
 fn decoder(path: &Path, format: FormatId) -> Result<Box<dyn Read>> {
+    let base = base_format(format);
     let file = File::open(path).map_err(|e| Error::io(path, e))?;
-    Ok(match format {
-        FormatId::Gz => Box::new(flate2::read::GzDecoder::new(file)),
-        FormatId::Bz2 => Box::new(bzip2::read::BzDecoder::new(file)),
-        FormatId::Xz => Box::new(liblzma::read::XzDecoder::new(file)),
-        FormatId::Zstd => {
-            Box::new(zstd::stream::read::Decoder::new(file).map_err(|e| Error::io(path, e))?)
-        }
-        other => {
-            return Err(Error::NotSupported(format!(
-                "{} reading is not implemented yet",
-                other.name()
-            )));
-        }
-    })
+    match Compression::of_format(base) {
+        Some(compression) => compression.decoder(file).map_err(|e| Error::io(path, e)),
+        None => Err(Error::NotSupported(format!(
+            "{} reading is not implemented yet",
+            base.name()
+        ))),
+    }
 }
 
 /// The name a single-stream archive gets when extracted: the file name without its suffix.
@@ -41,8 +66,23 @@ pub(super) fn single_name(path: &Path) -> String {
         .map_or("data", |s| s.to_str().unwrap_or("data"))
         .to_string();
     for suffix in [
-        ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tgz", ".tbz2", ".tbz", ".txz", ".tzst",
-        ".gz", ".bz2", ".xz", ".zst",
+        ".tar.gz",
+        ".tar.bz2",
+        ".tar.xz",
+        ".tar.zst",
+        ".cpio.gz",
+        ".cpio.bz2",
+        ".cpio.xz",
+        ".cpio.zst",
+        ".tgz",
+        ".tbz2",
+        ".tbz",
+        ".txz",
+        ".tzst",
+        ".gz",
+        ".bz2",
+        ".xz",
+        ".zst",
     ] {
         if let Some(stem) = name.strip_suffix(suffix)
             && !stem.is_empty()
@@ -53,42 +93,40 @@ pub(super) fn single_name(path: &Path) -> String {
     name
 }
 
-fn upgraded(format: FormatId) -> FormatId {
-    match format {
-        FormatId::Gz => FormatId::TarGz,
-        FormatId::Bz2 => FormatId::TarBz2,
-        FormatId::Xz => FormatId::TarXz,
-        FormatId::Zstd => FormatId::TarZstd,
-        other => other,
-    }
-}
-
-/// Lists a gzip or bzip2 file.
+/// Lists a compressed stream: a tar, a CPIO archive or one plain file.
 pub(super) fn list(path: &Path, format: FormatId) -> Result<ArchiveInfo> {
-    let (is_tar, head, rest) =
-        super::sniff(decoder(path, format)?).map_err(|e| Error::io(path, e))?;
-    if is_tar {
-        let mut info = super::tar_fmt::list_reader(Cursor::new(head).chain(rest))?;
-        info.format = upgraded(format);
-        return Ok(info);
+    let base = base_format(format);
+    let (kind, head, rest) = super::sniff(decoder(path, base)?).map_err(|e| Error::io(path, e))?;
+    match kind {
+        Sniffed::Tar => {
+            let mut info = super::tar_fmt::list_reader(Cursor::new(head).chain(rest))?;
+            info.format = tar_format(base);
+            Ok(info)
+        }
+        Sniffed::Cpio => {
+            let mut info =
+                super::cpio_fmt::list_reader(Cursor::new(head).chain(rest), FormatId::Cpio, None)?;
+            info.format = cpio_format(base);
+            Ok(info)
+        }
+        Sniffed::Other => Ok(ArchiveInfo {
+            format: base,
+            entries: vec![Entry {
+                path: single_name(path),
+                kind: EntryKind::File,
+                size: 0,
+                packed: 0,
+                crc: None,
+                encrypted: false,
+                method: Some(base.name().to_string()),
+                mtime: None,
+            }],
+            duplicate_names: false,
+        }),
     }
-    Ok(ArchiveInfo {
-        format,
-        entries: vec![Entry {
-            path: single_name(path),
-            kind: EntryKind::File,
-            size: 0,
-            packed: 0,
-            crc: None,
-            encrypted: false,
-            method: Some(format.name().to_string()),
-            mtime: None,
-        }],
-        duplicate_names: false,
-    })
 }
 
-/// Extracts a gzip or bzip2 file.
+/// Extracts a compressed stream.
 pub(super) fn extract(
     path: &Path,
     format: FormatId,
@@ -96,17 +134,30 @@ pub(super) fn extract(
     options: &ExtractOptions,
     ctl: &JobCtl,
 ) -> Result<ExtractReport> {
-    let (is_tar, head, rest) =
-        super::sniff(decoder(path, format)?).map_err(|e| Error::io(path, e))?;
+    let base = base_format(format);
+    let (kind, head, rest) = super::sniff(decoder(path, base)?).map_err(|e| Error::io(path, e))?;
     let bytes = archive_size(path);
-    if is_tar {
-        return super::tar_fmt::extract_reader(
-            Cursor::new(head).chain(rest),
-            dest,
-            options,
-            ctl,
-            bytes,
-        );
+    match kind {
+        Sniffed::Tar => {
+            return super::tar_fmt::extract_reader(
+                Cursor::new(head).chain(rest),
+                dest,
+                options,
+                ctl,
+                bytes,
+            );
+        }
+        Sniffed::Cpio => {
+            return super::cpio_fmt::extract_reader(
+                Cursor::new(head).chain(rest),
+                dest,
+                options,
+                ctl,
+                bytes,
+                None,
+            );
+        }
+        Sniffed::Other => {}
     }
     let name = single_name(path);
     if !options.selection.includes(&name) {
@@ -143,18 +194,30 @@ pub(super) fn extract(
     Ok(report)
 }
 
-/// Reads a gzip or bzip2 file from beginning to end.
+/// Reads a compressed stream from beginning to end.
 pub(super) fn test(
     path: &Path,
     format: FormatId,
     limits: Limits,
     ctl: &JobCtl,
 ) -> Result<TestReport> {
-    let (is_tar, head, rest) =
-        super::sniff(decoder(path, format)?).map_err(|e| Error::io(path, e))?;
+    let base = base_format(format);
+    let (kind, head, rest) = super::sniff(decoder(path, base)?).map_err(|e| Error::io(path, e))?;
     let bytes = archive_size(path);
-    if is_tar {
-        return super::tar_fmt::test_reader(Cursor::new(head).chain(rest), limits, ctl, bytes);
+    match kind {
+        Sniffed::Tar => {
+            return super::tar_fmt::test_reader(Cursor::new(head).chain(rest), limits, ctl, bytes);
+        }
+        Sniffed::Cpio => {
+            return super::cpio_fmt::test_reader(
+                Cursor::new(head).chain(rest),
+                limits,
+                ctl,
+                bytes,
+                None,
+            );
+        }
+        Sniffed::Other => {}
     }
     let mut reader = Cursor::new(head).chain(rest);
     let mut buf = vec![0u8; 64 * 1024];
@@ -163,7 +226,7 @@ pub(super) fn test(
         ctl.check()?;
         let n = reader
             .read(&mut buf)
-            .map_err(|e| Error::Corrupt(format!("{format:?}: {e}")))?;
+            .map_err(|e| Error::Corrupt(format!("{base:?}: {e}")))?;
         if n == 0 {
             break;
         }
