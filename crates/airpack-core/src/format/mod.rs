@@ -4,8 +4,11 @@
 //! cancellation or size limits.
 
 mod cab_fmt;
+mod compression;
+mod cpio_fmt;
 mod iso_fmt;
 mod rar_fmt;
+mod rpm_fmt;
 mod sevenz_fmt;
 mod single;
 mod tar_fmt;
@@ -158,13 +161,17 @@ pub fn detect_format(path: &Path) -> Result<FormatId> {
         Detected::Rar => return Ok(FormatId::Rar),
         Detected::Unknown => return Err(Error::UnsupportedFormat),
     };
-    // A gzip or bzip2 file named .tar.gz or .tgz holds a tar, not a single file.
+    // A gzip or bzip2 file named .tar.gz or .tgz holds a tar; .cpio.gz holds a cpio.
     let by_name = detect::by_suffix(path);
     Ok(match (found, by_name) {
         (FormatId::Gz, Some(FormatId::TarGz)) => FormatId::TarGz,
         (FormatId::Bz2, Some(FormatId::TarBz2)) => FormatId::TarBz2,
         (FormatId::Xz, Some(FormatId::TarXz)) => FormatId::TarXz,
         (FormatId::Zstd, Some(FormatId::TarZstd)) => FormatId::TarZstd,
+        (FormatId::Gz, Some(FormatId::CpioGz)) => FormatId::CpioGz,
+        (FormatId::Bz2, Some(FormatId::CpioBz2)) => FormatId::CpioBz2,
+        (FormatId::Xz, Some(FormatId::CpioXz)) => FormatId::CpioXz,
+        (FormatId::Zstd, Some(FormatId::CpioZstd)) => FormatId::CpioZstd,
         (other, _) => other,
     })
 }
@@ -184,10 +191,19 @@ pub fn list(path: &Path, options: &OpenOptions) -> Result<ArchiveInfo> {
         | FormatId::TarBz2
         | FormatId::TarXz
         | FormatId::TarZstd => tar_fmt::list(path, format)?,
-        FormatId::Gz | FormatId::Bz2 | FormatId::Xz | FormatId::Zstd => single::list(path, format)?,
+        FormatId::Gz
+        | FormatId::Bz2
+        | FormatId::Xz
+        | FormatId::Zstd
+        | FormatId::CpioGz
+        | FormatId::CpioBz2
+        | FormatId::CpioXz
+        | FormatId::CpioZstd => single::list(path, format)?,
         FormatId::Rar => rar_fmt::list(path, options)?,
         FormatId::Iso => iso_fmt::list(path)?,
         FormatId::Cab => cab_fmt::list(path)?,
+        FormatId::Rpm => rpm_fmt::list(path)?,
+        FormatId::Cpio => cpio_fmt::list(path)?,
     };
     Ok(info)
 }
@@ -215,12 +231,19 @@ pub fn extract(
         | FormatId::TarBz2
         | FormatId::TarXz
         | FormatId::TarZstd => tar_fmt::extract(path, format, dest, options, ctl),
-        FormatId::Gz | FormatId::Bz2 | FormatId::Xz | FormatId::Zstd => {
-            single::extract(path, format, dest, options, ctl)
-        }
+        FormatId::Gz
+        | FormatId::Bz2
+        | FormatId::Xz
+        | FormatId::Zstd
+        | FormatId::CpioGz
+        | FormatId::CpioBz2
+        | FormatId::CpioXz
+        | FormatId::CpioZstd => single::extract(path, format, dest, options, ctl),
         FormatId::Rar => rar_fmt::extract(path, dest, options, ctl),
         FormatId::Iso => iso_fmt::extract(path, dest, options, ctl),
         FormatId::Cab => cab_fmt::extract(path, dest, options, ctl),
+        FormatId::Rpm => rpm_fmt::extract(path, dest, options, ctl),
+        FormatId::Cpio => cpio_fmt::extract(path, dest, options, ctl),
     }
 }
 
@@ -244,12 +267,19 @@ pub fn test(
         | FormatId::TarBz2
         | FormatId::TarXz
         | FormatId::TarZstd => tar_fmt::test(path, format, limits, ctl),
-        FormatId::Gz | FormatId::Bz2 | FormatId::Xz | FormatId::Zstd => {
-            single::test(path, format, limits, ctl)
-        }
+        FormatId::Gz
+        | FormatId::Bz2
+        | FormatId::Xz
+        | FormatId::Zstd
+        | FormatId::CpioGz
+        | FormatId::CpioBz2
+        | FormatId::CpioXz
+        | FormatId::CpioZstd => single::test(path, format, limits, ctl),
         FormatId::Rar => rar_fmt::test(path, options, limits, ctl),
         FormatId::Iso => iso_fmt::test(path, limits, ctl),
         FormatId::Cab => cab_fmt::test(path, limits, ctl),
+        FormatId::Rpm => rpm_fmt::test(path, options, limits, ctl),
+        FormatId::Cpio => cpio_fmt::test(path, limits, ctl),
     }
 }
 
@@ -352,8 +382,19 @@ pub(crate) fn archive_size(path: &Path) -> u64 {
     std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
 }
 
-/// Reads a stream's first 512 bytes and says whether a tar header starts there.
-pub(crate) fn sniff<R: Read>(mut reader: R) -> std::io::Result<(bool, Vec<u8>, R)> {
+/// What a decompressed stream holds after sniffing its first block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sniffed {
+    /// A tar archive.
+    Tar,
+    /// A CPIO archive.
+    Cpio,
+    /// A single file.
+    Other,
+}
+
+/// Reads a stream's first 512 bytes and classifies what starts there.
+pub(crate) fn sniff<R: Read>(mut reader: R) -> std::io::Result<(Sniffed, Vec<u8>, R)> {
     let mut head = [0u8; 512];
     let mut n = 0;
     while n < head.len() {
@@ -364,6 +405,12 @@ pub(crate) fn sniff<R: Read>(mut reader: R) -> std::io::Result<(bool, Vec<u8>, R
             Err(e) => return Err(e),
         }
     }
-    let is_tar = n == 512 && detect::is_tar_header(&head);
-    Ok((is_tar, head[..n].to_vec(), reader))
+    let kind = if n == 512 && detect::is_tar_header(&head) {
+        Sniffed::Tar
+    } else if detect::is_cpio_header(&head[..n]) {
+        Sniffed::Cpio
+    } else {
+        Sniffed::Other
+    };
+    Ok((kind, head[..n].to_vec(), reader))
 }

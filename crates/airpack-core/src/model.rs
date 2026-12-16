@@ -98,6 +98,18 @@ pub enum FormatId {
     Iso,
     /// Windows cabinet, read-only.
     Cab,
+    /// RPM package, read-only.
+    Rpm,
+    /// CPIO archive, read-only.
+    Cpio,
+    /// gzip-compressed CPIO archive, read-only.
+    CpioGz,
+    /// bzip2-compressed CPIO archive, read-only.
+    CpioBz2,
+    /// xz-compressed CPIO archive, read-only.
+    CpioXz,
+    /// zstd-compressed CPIO archive, read-only.
+    CpioZstd,
 }
 
 impl FormatId {
@@ -118,6 +130,12 @@ impl FormatId {
             FormatId::Rar => "rar",
             FormatId::Iso => "iso",
             FormatId::Cab => "cab",
+            FormatId::Rpm => "rpm",
+            FormatId::Cpio => "cpio",
+            FormatId::CpioGz => "cpio.gz",
+            FormatId::CpioBz2 => "cpio.bz2",
+            FormatId::CpioXz => "cpio.xz",
+            FormatId::CpioZstd => "cpio.zst",
         }
     }
 
@@ -138,6 +156,12 @@ impl FormatId {
             FormatId::Rar => ".rar",
             FormatId::Iso => ".iso",
             FormatId::Cab => ".cab",
+            FormatId::Rpm => ".rpm",
+            FormatId::Cpio => ".cpio",
+            FormatId::CpioGz => ".cpio.gz",
+            FormatId::CpioBz2 => ".cpio.bz2",
+            FormatId::CpioXz => ".cpio.xz",
+            FormatId::CpioZstd => ".cpio.zst",
         }
     }
 
@@ -210,7 +234,15 @@ impl FormatId {
                 dictionary: false,
                 threads: false,
             },
-            FormatId::Rar | FormatId::Iso | FormatId::Cab => Capabilities {
+            FormatId::Rar
+            | FormatId::Iso
+            | FormatId::Cab
+            | FormatId::Rpm
+            | FormatId::Cpio
+            | FormatId::CpioGz
+            | FormatId::CpioBz2
+            | FormatId::CpioXz
+            | FormatId::CpioZstd => Capabilities {
                 encryption: false,
                 encrypt_names: false,
                 solid: false,

@@ -27,7 +27,8 @@ apply to their own code.
 
 `crates/airpack-core/tests/fixtures/rar5_stored.rar` is libarchive's
 `test_read_format_rar5_stored.rar` (via the rar-reader crate), under libarchive's 2-clause BSD
-licence. See `crates/airpack-core/tests/fixtures/NOTICE.md`.
+licence. `hello-v4.rpm`, `hello-v6.rpm` and `hello-v6-raw.rpm` were generated for the tests with
+rpm 6.0.1. See `crates/airpack-core/tests/fixtures/NOTICE.md`.
 
 ## Design references
 

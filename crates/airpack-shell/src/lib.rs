@@ -38,8 +38,8 @@ pub mod win {
     const ADD: GUID = GUID::from_u128(0x7e4b8f3d_7a5c_4c8b_ad2e_3f4a5b6c7d81);
 
     const ARCHIVE_SUFFIXES: &[&str] = &[
-        "7z", "zip", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "tbz", "xz", "txz", "zst", "tzst",
-        "iso", "cab",
+        "7z", "zip", "ipa", "ipsw", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "tbz", "xz", "txz",
+        "zst", "tzst", "cpio", "rpm", "iso", "cab",
     ];
 
     fn dup(text: &str) -> windows::core::Result<PWSTR> {
