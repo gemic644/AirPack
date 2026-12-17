@@ -223,8 +223,6 @@ enum Action {
     Delete,
     /// Rename the one selected entry.
     Rename,
-    /// Check every entry of the archive.
-    Test,
     /// Open the one selected entry.
     OpenEntry,
     /// Select every row shown.
@@ -618,20 +616,6 @@ impl AirPack {
                 }
                 Err(Error::Cancelled) => self.notify("已取消".into(), Tone::Neutral),
                 Err(e) => self.error = Some(message(&e)),
-            },
-            jobs::JobDone::Tested(result) => match result {
-                Ok(r) => {
-                    self.notify(
-                        format!("完整性检查通过：{} 个文件，{}", r.files, size_text(r.bytes)),
-                        Tone::Success,
-                    );
-                }
-                Err(Error::Cancelled) => self.notify("已取消".into(), Tone::Neutral),
-                // Reading the entries needs a password the archive was listed without.
-                Err(Error::PasswordRequired) if self.needs_password() => {
-                    self.pending_password = Some(PasswordFor::Unlock);
-                }
-                Err(e) => self.error = Some(format!("测试失败：{}", message(&e))),
             },
             jobs::JobDone::Preview { .. } | jobs::JobDone::OpenReady { .. } => {}
         }
@@ -1118,20 +1102,6 @@ impl AirPack {
         self.browser.as_ref().is_some_and(Browser::needs_password)
     }
 
-    fn start_test(&mut self, waker: Waker) {
-        let Some(b) = &self.browser else { return };
-        if self.job.is_some() {
-            return;
-        }
-        let totals = b.totals();
-        self.job = Some(jobs::spawn_test(
-            b.path.clone(),
-            b.password.clone(),
-            (totals.bytes, totals.files),
-            waker,
-        ));
-    }
-
     /// Asks before deleting the selected entries, a selected folder with everything in it.
     fn request_delete(&mut self) {
         let Some(b) = &self.browser else { return };
@@ -1360,7 +1330,6 @@ impl AirPack {
             Action::Add => self.open_add(ui),
             Action::Delete => self.request_delete(),
             Action::Rename => self.request_rename(),
-            Action::Test => self.start_test(waker),
             Action::OpenEntry => self.open_selected(waker),
             Action::SelectAll => self.select_all(),
             Action::CopyNames => self.copy_names(ui),
@@ -1527,16 +1496,6 @@ impl AirPack {
                 .clicked()
             {
                 self.apply(Action::NewArchive, ui);
-            }
-            if ui
-                .button("测试")
-                .icon(IconName::ShieldCheck)
-                .ghost()
-                .tooltip("检查归档的完整性")
-                .disabled(!ready)
-                .clicked()
-            {
-                self.apply(Action::Test, ui);
             }
             ui.vertical_separator();
             if ui
@@ -3062,14 +3021,6 @@ fn list_menu(ui: &mut Ui<'_>, info: &MenuInfo, on_row: bool) -> Option<Action> {
         .clicked()
     {
         return Some(Action::SelectAll);
-    }
-    ui.menu_separator();
-    if ui
-        .menu_item("测试归档")
-        .icon(IconName::ShieldCheck)
-        .clicked()
-    {
-        return Some(Action::Test);
     }
     None
 }
