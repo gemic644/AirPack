@@ -170,11 +170,16 @@ airpack-app archive.7z
 
 | 资产 | 说明 |
 |---|---|
-| `AirPack-<版本>-windows-x64.zip` | Windows 便携版，也是 `self-update` 更新包 |
-| `AirPack-<版本>-linux-x64.tar.gz` | Linux 便携版 |
+| `AirPack-<版本>-windows-x64-setup.exe` | Windows 每用户安装包（NSIS），安装后自动注册右键菜单 |
+| `AirPack-<版本>-windows-x64.msi` | Windows MSI 安装包（WiX），安装后自动注册右键菜单 |
+| `AirPack-<版本>-windows-x64-portable.zip` | Windows 便携版，也是 `self-update` 更新包 |
+| `AirPack-<版本>-linux-x64.AppImage` | Linux AppImage |
+| `AirPack-<版本>-linux-x64.deb` | Debian/Ubuntu 安装包 |
+| `AirPack-<版本>-linux-x64.rpm` | Fedora/RHEL/openSUSE 安装包 |
+| `airpack-<版本>-1-x86_64.pkg.tar.zst` | Arch Linux 安装包（稳定版本） |
 | `AirPack-<版本>-linux-x64.zip` | Linux `self-update` 更新包 |
 | `manifest.json` / `manifest-linux.json` | Windows / Linux 更新清单 |
-| `SHA256SUMS.txt` | 所有资产的 SHA-256 |
+| `SHA256SUMS` | 所有资产的 SHA-256 |
 
 每个发布文件还附带 `<文件名>.sha256` 与 minisign 签名 `<文件名>.minisig`；签名的 trusted
 comment 绑定文件名和版本。`airpack self-update` 会先核对 SHA-256 与签名，签名缺失或不匹配时
@@ -183,20 +188,21 @@ comment 绑定文件名和版本。`airpack self-update` 会先核对 SHA-256 �
 `crates/airpack-cli/src/update.rs`），未配置时发布会在签名步骤失败。GitHub Release 同时附带
 构建证明，可用 `gh attestation verify <文件> -R gemic644/AirPack` 核对来源。
 
-压缩包根目录包含程序、`LICENSE-MIT`、`LICENSE-APACHE` 与 `THIRD_PARTY_NOTICES.md`。
-更新清单地址：
+便携 zip 根目录包含程序、`airpack.ico`、`LICENSE-MIT`、`LICENSE-APACHE` 与
+`THIRD_PARTY_NOTICES.md`；各原生安装包还包含桌面项、图标和许可文件。更新清单地址：
 
 ```bash
 airpack self-update check https://github.com/gemic644/AirPack/releases/latest/download/manifest.json
 airpack self-update apply https://github.com/gemic644/AirPack/releases/latest/download/manifest.json -y
 ```
 
-Linux 使用 `manifest-linux.json`。Windows 发布物只提供便携 zip，不需要安装或导入任何证书：解压
-`AirPack-<版本>-windows-x64.zip` 后运行 `airpack install`，会复制程序与 `airpack_shell.dll` 到
-`%LOCALAPPDATA%\Programs\AirPack` 并调用 `airpack integrate` 写入当前用户的注册表动词，
-右键命令出现在 Windows 11 的“显示更多选项”下，不需要管理员权限或导入证书；`airpack uninstall`
-会移除安装目录和右键命令。只想注册右键菜单时也可以直接运行 `airpack integrate`，用
-`airpack unintegrate` 移除。
+Linux 使用 `manifest-linux.json`。Windows 安装包（NSIS 与 MSI）都按当前用户安装到 `%LOCALAPPDATA%\Programs\AirPack`，注册当前用户的
+右键菜单动词，右键命令出现在 Windows 11 的“显示更多选项”下，不需要管理员权限或导入证书；卸载时
+自动清理集成。便携 zip 解压后
+可直接运行，也可运行 `airpack install` 复制程序与 `airpack_shell.dll` 到
+`%LOCALAPPDATA%\Programs\AirPack` 并注册集成；`airpack uninstall` 会移除安装目录和右键命令。
+Linux 的 `.deb`、`.rpm`、Arch 包安装命令行与界面程序、桌面项和图标，`.AppImage` 可直接运行。
+只想注册右键菜单或桌面集成时也可以直接运行 `airpack integrate`，用 `airpack unintegrate` 移除。
 
 与 Arke 当前的做法一致，Windows 可执行文件不做 Authenticode 签名；首次运行可能触发
 SmartScreen 提示，开启 Smart App Control 的 Windows 11 可能直接拦截，可通过 SHA-256、
@@ -205,7 +211,7 @@ minisign 签名和 GitHub 构建证明确认文件完整性。
 手工校验 minisign 签名（公钥也可在 `crates/airpack-cli/src/update.rs` 查看）：
 
 ```bash
-minisign -Vm AirPack-2026.1215.1-windows-x64.zip -P RWQ4+JqaQvnHSLfcXQziz+I8fjZqVFj5qH7RBtGKumenV8IQLzHlJD/l
+minisign -Vm AirPack-2026.1215.1-windows-x64-portable.zip -P RWQ4+JqaQvnHSLfcXQziz+I8fjZqVFj5qH7RBtGKumenV8IQLzHlJD/l
 ```
 
 ## 持续集成
@@ -256,6 +262,7 @@ crates/
   airpack-app/    CPUI 桌面界面（airpack-app）
   airpack-shell/  Windows 经典右键菜单 Shell 扩展（IExplorerCommand）
   airpack-release/ 发布签名与校验工具（minisign）
+release/          各平台安装包脚本与模板（Linux AppImage/deb/rpm/Arch，Windows NSIS/MSI）
 docs/
   research-and-plan.md   立项调研与规划
 ```

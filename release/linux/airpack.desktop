@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=AirPack
+Comment=Open and create archives
+Name[zh_CN]=AirPack
+Comment[zh_CN]=打开与创建归档
+Exec=airpack-app %f
+Icon=airpack
+Terminal=false
+Categories=Utility;
+MimeType=application/zip;application/x-7z-compressed;application/vnd.rar;application/x-tar;application/gzip;application/x-bzip2;application/x-xz;application/zstd;application/x-rpm;application/x-cpio;application/x-cpio-compressed;
+StartupNotify=true

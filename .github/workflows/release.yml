@@ -136,39 +136,14 @@ jobs:
         run: cargo test --workspace --locked
       - name: Build release
         run: cargo build --release --locked -p airpack-cli -p airpack-app -p airpack-shell
-      - name: Package Windows artifacts
+      - name: Install packaging tools
         shell: pwsh
         run: |
-          $ErrorActionPreference = "Stop"
-          $version = "${{ needs.version.outputs.version }}"
-          $root = $env:GITHUB_WORKSPACE
-          $dist = Join-Path $root "dist"
-          $release = Join-Path $root "target\release"
-          New-Item -ItemType Directory -Path $dist -Force | Out-Null
-          $airpack = Join-Path $release "airpack.exe"
-          $zip = Join-Path $dist "AirPack-$version-windows-x64.zip"
-          Remove-Item -Force $zip -ErrorAction SilentlyContinue
-          $files = @(
-              (Join-Path $release "airpack.exe"),
-              (Join-Path $release "airpack-app.exe"),
-              (Join-Path $release "airpack_shell.dll"),
-              (Join-Path $root "LICENSE-MIT"),
-              (Join-Path $root "LICENSE-APACHE"),
-              (Join-Path $root "THIRD_PARTY_NOTICES.md")
-          )
-          & $airpack a $zip @files
-          if ($LASTEXITCODE -ne 0) { throw "airpack failed to create $zip" }
-          & $airpack t $zip
-          if ($LASTEXITCODE -ne 0) { throw "airpack failed to test $zip" }
-          $reported = (& $airpack version).Trim()
-          if ($reported -ne "AirPack $version") { throw "unexpected version output: $reported" }
-          $check = Join-Path $env:RUNNER_TEMP "airpack-zip-check"
-          Remove-Item -Recurse -Force $check -ErrorAction SilentlyContinue
-          Expand-Archive -Path $zip -DestinationPath $check
-          foreach ($name in "airpack.exe", "airpack-app.exe", "airpack_shell.dll") {
-              if (-not (Test-Path (Join-Path $check $name))) { throw "$name is missing from $zip" }
-          }
-          Get-ChildItem $dist | Select-Object Name, Length
+          choco install nsis --version=3.11 --allow-downgrade --yes --no-progress
+          choco install wixtoolset --version=3.14.1 --allow-downgrade --yes --no-progress
+      - name: Package Windows artifacts
+        shell: pwsh
+        run: pwsh -NoProfile -File release/windows/package.ps1 -Version "${{ needs.version.outputs.version }}" -Verify
       - uses: actions/upload-artifact@v7
         with:
           name: windows
@@ -182,7 +157,7 @@ jobs:
     name: Linux
     needs: version
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -194,7 +169,8 @@ jobs:
       - name: System dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev \
+            dpkg-dev rpm squashfs-tools desktop-file-utils cpio
       - name: Set version
         run: pwsh -NoProfile -File scripts/set-version.ps1 -Version "${{ needs.version.outputs.version }}"
       - name: Format
@@ -207,6 +183,8 @@ jobs:
         run: cargo build --release --locked -p airpack-cli -p airpack-app -p airpack-release
       - name: Package Linux artifacts
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           version="${{ needs.version.outputs.version }}"
@@ -214,6 +192,10 @@ jobs:
           dist="$root/dist"
           release="$root/target/release"
           mkdir -p "$dist"
+          bash release/linux/package.sh
+          bash release/linux/rpm/package.sh
+          bash release/linux/arch/package.sh
+          # The zip remains the self-update payload; the native packages are downloads.
           zip="$dist/AirPack-${version}-linux-x64.zip"
           rm -f "$zip"
           "$release/airpack" a "$zip" \
@@ -227,13 +209,14 @@ jobs:
           if not required.issubset(names):
               raise SystemExit(f"missing entries: {sorted(required - names)} in {sorted(names)}")
           PY
-          stage="$(mktemp -d)"
-          cp "$release/airpack" "$release/airpack-app" \
-            "$root/LICENSE-MIT" "$root/LICENSE-APACHE" "$root/THIRD_PARTY_NOTICES.md" "$stage/"
-          tarball="$dist/AirPack-${version}-linux-x64.tar.gz"
-          tar -czf "$tarball" -C "$stage" airpack airpack-app LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md
-          rm -rf "$stage"
-          "$release/airpack" t "$tarball"
+          for file in \
+            "AirPack-${version}-linux-x64.AppImage" \
+            "AirPack-${version}-linux-x64.deb" \
+            "AirPack-${version}-linux-x64.rpm" \
+            "AirPack-${version}-linux-x64.zip" \
+            "airpack-${version}-1-x86_64.pkg.tar.zst"; do
+            test -s "$dist/$file"
+          done
           test "$("$release/airpack" version)" = "AirPack ${version}"
           ls -l "$dist"
       - uses: actions/upload-artifact@v7
@@ -289,12 +272,17 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          win_zip="AirPack-${VERSION}-windows-x64.zip"
+          win_zip="AirPack-${VERSION}-windows-x64-portable.zip"
           linux_zip="AirPack-${VERSION}-linux-x64.zip"
           for file in \
             "$win_zip" \
-            "$linux_zip" \
-            "AirPack-${VERSION}-linux-x64.tar.gz"; do
+            "AirPack-${VERSION}-windows-x64-setup.exe" \
+            "AirPack-${VERSION}-windows-x64.msi" \
+            "AirPack-${VERSION}-linux-x64.AppImage" \
+            "AirPack-${VERSION}-linux-x64.deb" \
+            "AirPack-${VERSION}-linux-x64.rpm" \
+            "AirPack-${VERSION}-linux-x64.zip" \
+            "airpack-${VERSION}-1-x86_64.pkg.tar.zst"; do
             if [[ ! -f "$file" ]]; then
               echo "::error::missing release asset: $file"
               exit 1
@@ -308,7 +296,7 @@ jobs:
           version = os.environ["VERSION"]
           notes = os.environ["NOTES"]
           manifests = [
-              ("manifest.json", f"AirPack-{version}-windows-x64.zip", os.environ["WIN_SHA"]),
+              ("manifest.json", f"AirPack-{version}-windows-x64-portable.zip", os.environ["WIN_SHA"]),
               ("manifest-linux.json", f"AirPack-{version}-linux-x64.zip", os.environ["LINUX_SHA"]),
           ]
           for filename, url, sha256 in manifests:
@@ -320,7 +308,7 @@ jobs:
           import hashlib, json, os
           version = os.environ["VERSION"]
           for manifest_name, zip_name in [
-              ("manifest.json", f"AirPack-{version}-windows-x64.zip"),
+              ("manifest.json", f"AirPack-{version}-windows-x64-portable.zip"),
               ("manifest-linux.json", f"AirPack-{version}-linux-x64.zip"),
           ]:
               with open(manifest_name, encoding="utf-8") as f:
@@ -330,11 +318,12 @@ jobs:
               assert manifest["url"] == zip_name, (manifest_name, manifest)
               assert manifest["sha256"] == digest, (manifest_name, manifest)
           PY
-          sha256sum AirPack-* manifest.json manifest-linux.json > SHA256SUMS.txt
-          sha256sum -c SHA256SUMS.txt
+          sha256sum AirPack-* airpack-*.pkg.tar.zst manifest.json manifest-linux.json \
+            | LC_ALL=C sort -k2 > SHA256SUMS
+          sha256sum -c SHA256SUMS
           cat manifest.json
           cat manifest-linux.json
-          cat SHA256SUMS.txt
+          cat SHA256SUMS
       - name: Sign release assets
         shell: bash
         env:
@@ -353,7 +342,12 @@ jobs:
         with:
           subject-path: |
             dist/AirPack-*.zip
-            dist/AirPack-*.tar.gz
+            dist/AirPack-*.exe
+            dist/AirPack-*.msi
+            dist/AirPack-*.AppImage
+            dist/AirPack-*.deb
+            dist/AirPack-*.rpm
+            dist/airpack-*.pkg.tar.zst
       - name: Verify generated Linux manifest
         shell: bash
         run: |
@@ -378,9 +372,19 @@ jobs:
           cat > release-notes.md <<EOF
           ## 安装
 
-          - **Windows 便携版 / 自更新**：解压 \`AirPack-${VERSION}-windows-x64.zip\`；运行 \`airpack install\` 可复制到 \`%LOCALAPPDATA%\\Programs\\AirPack\` 并把右键命令（用 AirPack 打开、解压到...、解压到当前文件夹、解压到 “文件夹名”、测试归档）加入当前用户的“显示更多选项”菜单（也可只运行 \`airpack integrate\`）；已安装的用户运行 \`airpack self-update check ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/latest/download/manifest.json\`。
-          - **Linux**：解压 \`AirPack-${VERSION}-linux-x64.tar.gz\`；自更新清单为 \`manifest-linux.json\`。
-          - **校验**：每个文件附带 \`.sha256\` 与 minisign 签名 \`.minisig\`，更新时 AirPack 会自动校验签名。Windows 可执行文件未做 Authenticode 签名，SmartScreen 可能提示，Smart App Control 可能拦截；可用 \`gh attestation verify <文件> -R ${GITHUB_REPOSITORY}\` 核对构建来源。
+          | 平台 | 下载 |
+          | --- | --- |
+          | Windows · x64 | \`AirPack-${VERSION}-windows-x64-setup.exe\` |
+          | Windows · x64 · MSI | \`AirPack-${VERSION}-windows-x64.msi\` |
+          | Windows · x64 · 便携版 | \`AirPack-${VERSION}-windows-x64-portable.zip\` |
+          | Linux · x64 · AppImage | \`AirPack-${VERSION}-linux-x64.AppImage\` |
+          | Linux · x64 · Debian/Ubuntu | \`AirPack-${VERSION}-linux-x64.deb\` |
+          | Linux · x64 · Fedora/RHEL/openSUSE | \`AirPack-${VERSION}-linux-x64.rpm\` |
+          | Arch Linux · x64 | \`airpack-${VERSION}-1-x86_64.pkg.tar.zst\` |
+
+          - Windows 安装包会把程序安装到安装目录并注册当前用户的右键菜单；便携版解压后可直接运行，也可运行 \`airpack install\` 复制到 \`%LOCALAPPDATA%\\Programs\\AirPack\` 并注册右键菜单。
+          - **自更新**：Windows 运行 \`airpack self-update check ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/latest/download/manifest.json\`，Linux 使用 \`manifest-linux.json\`；自更新仍使用签名 zip 包并校验 SHA-256 与 minisign 签名。
+          - **校验**：每个文件附带 \`.sha256\` 与 minisign 签名 \`.minisig\`，校验清单为 \`SHA256SUMS\`。Windows 可执行文件未做 Authenticode 签名，SmartScreen 可能提示，Smart App Control 可能拦截；可用 \`gh attestation verify <文件> -R ${GITHUB_REPOSITORY}\` 核对构建来源。
           EOF
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
             tag_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)"
