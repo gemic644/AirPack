@@ -23,6 +23,7 @@ zip.workspace = true
 
 [dev-dependencies]
 minisign.workspace = true
+cab.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

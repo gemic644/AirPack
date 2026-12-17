@@ -1,7 +1,7 @@
 //! 7z: listing, extraction, testing and creation.
 
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -128,6 +128,14 @@ pub(super) fn extract(
         .limits
         .check_declared(files.len(), declared_total(&files))?;
     let root = safety::SafeRoot::new(dest)?;
+    let encrypted = uses_aes(reader.archive());
+    let mut staged_data = if encrypted {
+        Some(tempfile::tempfile().map_err(|e| Error::io(dest, e))?)
+    } else {
+        None
+    };
+    let mut staged_entries = Vec::new();
+    let mut staged_bytes = 0;
     let mut report = ExtractReport::default();
     let mut failure: Option<Error> = None;
 
@@ -156,6 +164,22 @@ pub(super) fn extract(
             } else {
                 safe.parts.clone()
             };
+            if let Some(staged) = staged_data.as_mut() {
+                let offset = staged
+                    .seek(SeekFrom::End(0))
+                    .map_err(|e| Error::io("<temporary>", e))?;
+                let before = staged_bytes;
+                pump(
+                    data,
+                    staged,
+                    ctl,
+                    &options.limits,
+                    archive_bytes,
+                    &mut staged_bytes,
+                )?;
+                staged_entries.push((parts, offset, staged_bytes - before));
+                return Ok(());
+            }
             let (file, written, _) = root.create_file(&parts, options.overwrite)?;
             match written {
                 Written::Skipped => {
@@ -188,6 +212,46 @@ pub(super) fn extract(
         return Err(e);
     }
     result.map_err(|e| map_error(e, pwd_given))?;
+
+    if let Some(staged) = staged_data.as_mut() {
+        let mut buf = vec![0u8; 64 * 1024];
+        for (parts, offset, bytes) in staged_entries {
+            staged
+                .seek(SeekFrom::Start(offset))
+                .map_err(|e| Error::io("<temporary>", e))?;
+            let (file, written, output_path) = root.create_file(&parts, options.overwrite)?;
+            match written {
+                Written::Skipped => {
+                    report.skipped += 1;
+                    continue;
+                }
+                Written::Renamed => report.renamed += 1,
+                Written::Created | Written::Replaced => {}
+            }
+            let mut out = file.expect("a written entry has a file");
+            let copy_result: Result<()> = (|| {
+                let mut remaining = bytes;
+                while remaining > 0 {
+                    ctl.check()?;
+                    let limit = remaining.min(buf.len() as u64) as usize;
+                    let n = staged
+                        .read(&mut buf[..limit])
+                        .map_err(|e| Error::io("<temporary>", e))?;
+                    if n == 0 {
+                        return Err(Error::Corrupt("staged 7z entry ended early".into()));
+                    }
+                    out.write_all(&buf[..n])
+                        .map_err(|e| Error::io(&output_path, e))?;
+                    remaining -= n as u64;
+                }
+                Ok(())
+            })();
+            copy_result?;
+            report.files += 1;
+            report.bytes += bytes;
+            ctl.add_file();
+        }
+    }
     Ok(report)
 }
 
