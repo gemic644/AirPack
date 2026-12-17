@@ -4166,3 +4166,46 @@ fn entries_written_with_a_leading_dot_still_list_and_extract() {
     assert_eq!(fs::read(out.join("a.txt")).unwrap(), b"alpha\n");
     assert_eq!(fs::read(out.join("dir/b.txt")).unwrap(), b"beta\n");
 }
+
+#[test]
+fn two_entries_that_differ_only_by_a_trailing_slash_refuse_updates() {
+    // A folder stored as `dir/` and a file stored as `dir` are two entries, not one. Reading
+    // lists both; updating must refuse the archive instead of losing one of them.
+    let t = Tree::new();
+    let archive = t.path("slash-dup.tar");
+    {
+        let file = fs::File::create(&archive).unwrap();
+        let mut builder = tar::Builder::new(file);
+        append_raw_tar(&mut builder, "dir/", tar::EntryType::Directory, b"");
+        append_raw_tar(
+            &mut builder,
+            "dir",
+            tar::EntryType::Regular,
+            b"not a folder\n",
+        );
+        append_raw_tar(&mut builder, "a.txt", tar::EntryType::Regular, b"alpha\n");
+        builder.finish().unwrap();
+    }
+    let info = format::list(&archive, &OpenOptions::default()).unwrap();
+    let names: Vec<&str> = info.entries.iter().map(|e| e.path.as_str()).collect();
+    assert!(names.contains(&"dir/"), "{names:?}");
+    assert!(names.contains(&"dir"), "{names:?}");
+
+    let old = fs::read(&archive).unwrap();
+    let new_file = t.path("new.txt");
+    fs::write(&new_file, b"gamma\n").unwrap();
+    let err = format::update(
+        &archive,
+        FormatId::Tar,
+        &[Change::Add(Source {
+            path: new_file,
+            name: "new.txt".into(),
+            kind: EntryKind::File,
+        })],
+        &UpdateOptions::default(),
+        &JobCtl::new(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::DuplicateNames), "{err}");
+    assert_eq!(fs::read(&archive).unwrap(), old);
+}
