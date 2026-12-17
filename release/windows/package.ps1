@@ -128,6 +128,7 @@ if ($LASTEXITCODE -ne 0) { throw "candle failed with $LASTEXITCODE" }
 & (Join-Path $wix "light.exe") -nologo -ext WixUIExtension -sice:ICE38 -sice:ICE64 -out $msi $wixobj
 if ($LASTEXITCODE -ne 0) { throw "light failed with $LASTEXITCODE" }
 if (-not (Test-Path $msi)) { throw "missing $msi" }
+Remove-Item -Force ([IO.Path]::ChangeExtension($msi, ".wixpdb")) -ErrorAction SilentlyContinue
 
 if ($Verify) {
     $integrationKey = "HKCU:\Software\Classes\SystemFileAssociations\.zip\shell\AirPack.10.Open"
