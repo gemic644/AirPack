@@ -18,25 +18,34 @@
         <Directory Id="ProgramsFolder" Name="Programs">
           <Directory Id="INSTALLFOLDER" Name="AirPack">
           <Component Id="AirpackCli" Guid="*" Win64="yes">
-            <File Id="AirpackExe" Name="airpack.exe" Source="$(var.Source)\airpack.exe" KeyPath="yes"/>
+            <File Id="AirpackExe" Name="airpack.exe" Source="$(var.Source)\airpack.exe"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Components" Name="AirpackExe" Type="integer" Value="1" KeyPath="yes"/>
+            <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall"/>
+            <RemoveFolder Id="RemoveProgramsFolder" Directory="ProgramsFolder" On="uninstall"/>
           </Component>
           <Component Id="AirpackGui" Guid="*" Win64="yes">
-            <File Id="AirpackGuiExe" Name="airpack-app.exe" Source="$(var.Source)\airpack-app.exe" KeyPath="yes"/>
+            <File Id="AirpackGuiExe" Name="airpack-app.exe" Source="$(var.Source)\airpack-app.exe"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Components" Name="AirpackGuiExe" Type="integer" Value="1" KeyPath="yes"/>
           </Component>
           <Component Id="AirpackShell" Guid="*" Win64="yes">
-            <File Id="AirpackShellDll" Name="airpack_shell.dll" Source="$(var.Source)\airpack_shell.dll" KeyPath="yes"/>
+            <File Id="AirpackShellDll" Name="airpack_shell.dll" Source="$(var.Source)\airpack_shell.dll"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Components" Name="AirpackShellDll" Type="integer" Value="1" KeyPath="yes"/>
           </Component>
           <Component Id="IconFile" Guid="*" Win64="yes">
-            <File Id="AirpackIco" Name="airpack.ico" Source="$(var.Source)\airpack.ico" KeyPath="yes"/>
+            <File Id="AirpackIco" Name="airpack.ico" Source="$(var.Source)\airpack.ico"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Components" Name="AirpackIco" Type="integer" Value="1" KeyPath="yes"/>
           </Component>
           <Component Id="LicenseMitFile" Guid="*" Win64="yes">
-            <File Id="LicenseMit" Name="LICENSE-MIT" Source="$(var.Source)\LICENSE-MIT" KeyPath="yes"/>
+            <File Id="LicenseMit" Name="LICENSE-MIT" Source="$(var.Source)\LICENSE-MIT"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Components" Name="LicenseMit" Type="integer" Value="1" KeyPath="yes"/>
           </Component>
           <Component Id="LicenseApacheFile" Guid="*" Win64="yes">
-            <File Id="LicenseApache" Name="LICENSE-APACHE" Source="$(var.Source)\LICENSE-APACHE" KeyPath="yes"/>
+            <File Id="LicenseApache" Name="LICENSE-APACHE" Source="$(var.Source)\LICENSE-APACHE"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Components" Name="LicenseApache" Type="integer" Value="1" KeyPath="yes"/>
           </Component>
           <Component Id="ThirdPartyNoticesFile" Guid="*" Win64="yes">
-            <File Id="ThirdPartyNotices" Name="THIRD_PARTY_NOTICES.md" Source="$(var.Source)\THIRD_PARTY_NOTICES.md" KeyPath="yes"/>
+            <File Id="ThirdPartyNotices" Name="THIRD_PARTY_NOTICES.md" Source="$(var.Source)\THIRD_PARTY_NOTICES.md"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Components" Name="ThirdPartyNotices" Type="integer" Value="1" KeyPath="yes"/>
           </Component>
 
           <!-- Keep the CLSIDs, verbs, extensions and labels in sync with
