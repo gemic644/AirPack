@@ -125,7 +125,7 @@ Remove-Item -Force $msi -ErrorAction SilentlyContinue
 $wixobj = Join-Path $stage "installer.wixobj"
 & (Join-Path $wix "candle.exe") -nologo -ext WixUIExtension -arch x64 "-dVersion=$msiVersion" "-dSource=$stage" -out $wixobj (Join-Path $PSScriptRoot "installer.wxs")
 if ($LASTEXITCODE -ne 0) { throw "candle failed with $LASTEXITCODE" }
-& (Join-Path $wix "light.exe") -nologo -ext WixUIExtension -out $msi $wixobj
+& (Join-Path $wix "light.exe") -nologo -ext WixUIExtension -sice:ICE38 -sice:ICE64 -out $msi $wixobj
 if ($LASTEXITCODE -ne 0) { throw "light failed with $LASTEXITCODE" }
 if (-not (Test-Path $msi)) { throw "missing $msi" }
 
