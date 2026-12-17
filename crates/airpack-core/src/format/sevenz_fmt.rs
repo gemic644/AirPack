@@ -3,11 +3,12 @@
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use sevenz_rust2::encoder_options::{AesEncoderOptions, EncoderOptions, Lzma2Options};
 use sevenz_rust2::{
-    ArchiveEntry, ArchiveReader, BlockDecoder, EncoderConfiguration, EncoderMethod, Password,
-    SourceReader,
+    ArchiveEntry, ArchiveReader, BlockDecoder, EncoderConfiguration, EncoderMethod, NtTime,
+    Password, SourceReader,
 };
 
 use super::{
@@ -17,6 +18,7 @@ use super::{
 use crate::error::{Error, Result};
 use crate::model::{ArchiveInfo, EntryKind};
 use crate::safety::{self, Written};
+use crate::time;
 
 fn map_error(e: sevenz_rust2::Error, password_given: bool) -> Error {
     match e {
@@ -54,27 +56,42 @@ fn open(path: &Path, password: Option<&str>) -> Result<ArchiveReader<File>> {
     open_with(path, pwd).map_err(|e| map_error(e, password.is_some()))
 }
 
+/// A listing entry built from a 7z archive entry.
+fn entry_from_archive(f: &ArchiveEntry, encrypted: bool) -> Entry {
+    let (mtime, mtime_zone_known) = if f.has_last_modified_date {
+        let raw: u64 = f.last_modified_date.into();
+        let mtime = time::from_filetime(raw);
+        (mtime, mtime.is_some())
+    } else {
+        (None, false)
+    };
+    Entry {
+        path: f.name.clone(),
+        kind: if f.is_directory {
+            EntryKind::Directory
+        } else {
+            EntryKind::File
+        },
+        size: f.size,
+        packed: f.compressed_size,
+        crc: f.has_crc.then_some(f.crc as u32),
+        encrypted,
+        method: None,
+        mtime,
+        mtime_zone_known,
+    }
+}
+
 /// Lists a 7z archive.
 pub(super) fn list(path: &Path, options: &OpenOptions) -> Result<ArchiveInfo> {
     let archive = open(path, options.password.as_deref())?;
-    let files = &archive.archive().files;
-    let mut entries = Vec::with_capacity(files.len());
-    for f in files {
-        entries.push(Entry {
-            path: f.name.clone(),
-            kind: if f.is_directory {
-                EntryKind::Directory
-            } else {
-                EntryKind::File
-            },
-            size: f.size,
-            packed: f.compressed_size,
-            crc: f.has_crc.then_some(f.crc as u32),
-            encrypted: false,
-            method: None,
-            mtime: None,
-        });
-    }
+    let encrypted = uses_aes(archive.archive());
+    let entries = archive
+        .archive()
+        .files
+        .iter()
+        .map(|f| entry_from_archive(f, encrypted))
+        .collect();
     Ok(ArchiveInfo {
         format: FormatId::SevenZip,
         entries,
@@ -336,6 +353,14 @@ fn aes_method(password: &str) -> EncoderConfiguration {
     EncoderConfiguration::new(EncoderMethod::AES256_SHA256).with_options(EncoderOptions::Aes(aes))
 }
 
+/// Copies a source's modification time onto a 7z entry being written.
+fn set_modified(entry: &mut ArchiveEntry, modified: Option<SystemTime>) {
+    if let Some(date) = modified.and_then(|t| NtTime::try_from(t).ok()) {
+        entry.last_modified_date = date;
+        entry.has_last_modified_date = true;
+    }
+}
+
 /// Adds sources to an open writer: data files in solid groups, then the entries without data.
 fn push_sources(
     writer: &mut sevenz_rust2::ArchiveWriter<File>,
@@ -351,18 +376,18 @@ fn push_sources(
                 continue;
             }
             let file = File::open(&src.path).map_err(|e| Error::io(&src.path, e))?;
-            let size = file
-                .metadata()
-                .map(|m| m.len())
-                .map_err(|e| Error::io(&src.path, e))?;
+            let meta = file.metadata().map_err(|e| Error::io(&src.path, e))?;
+            let size = meta.len();
             if size == 0 {
                 continue;
             }
             let mut entry = ArchiveEntry::new_file(&src.name);
             entry.size = size;
+            set_modified(&mut entry, meta.modified().ok());
             writer
                 .push_archive_entry(entry, Some(file))
                 .map_err(|e| map_error(e, false))?;
+            ctl.add_file();
         }
         push_plain_entries(writer, sources, ctl)?;
         return Ok(());
@@ -377,32 +402,39 @@ fn push_sources(
             continue;
         }
         let file = File::open(&src.path).map_err(|e| Error::io(&src.path, e))?;
-        let size = file
-            .metadata()
-            .map(|m| m.len())
-            .map_err(|e| Error::io(&src.path, e))?;
+        let meta = file.metadata().map_err(|e| Error::io(&src.path, e))?;
+        let size = meta.len();
         if size == 0 {
             continue;
         }
         if group_bytes + size > solid_target && !group_entries.is_empty() {
+            let flushed = group_entries.len() as u64;
             writer
                 .push_archive_entries(
                     std::mem::take(&mut group_entries),
                     std::mem::take(&mut group_readers),
                 )
                 .map_err(|e| map_error(e, false))?;
+            for _ in 0..flushed {
+                ctl.add_file();
+            }
             group_bytes = 0;
         }
         let mut entry = ArchiveEntry::new_file(&src.name);
         entry.size = size;
+        set_modified(&mut entry, meta.modified().ok());
         group_entries.push(entry);
         group_readers.push(SourceReader::new(file));
         group_bytes += size;
     }
     if !group_entries.is_empty() {
+        let flushed = group_entries.len() as u64;
         writer
             .push_archive_entries(group_entries, group_readers)
             .map_err(|e| map_error(e, false))?;
+        for _ in 0..flushed {
+            ctl.add_file();
+        }
     }
     push_plain_entries(writer, sources, ctl)
 }
@@ -416,18 +448,23 @@ fn push_plain_entries(
     for src in sources {
         ctl.check()?;
         if src.kind == EntryKind::Directory {
-            writer
-                .push_archive_entry(ArchiveEntry::new_directory(&src.name), None::<File>)
-                .map_err(|e| map_error(e, false))?;
-        } else if std::fs::metadata(&src.path)
-            .map(|m| m.len() == 0)
-            .unwrap_or(false)
-        {
-            let mut e = ArchiveEntry::new_file(&src.name);
-            e.has_stream = false;
+            let mut e = ArchiveEntry::new_directory(&src.name);
+            if let Ok(meta) = std::fs::metadata(&src.path) {
+                set_modified(&mut e, meta.modified().ok());
+            }
             writer
                 .push_archive_entry(e, None::<File>)
                 .map_err(|e| map_error(e, false))?;
+        } else if let Ok(meta) = std::fs::metadata(&src.path)
+            && meta.len() == 0
+        {
+            let mut e = ArchiveEntry::new_file(&src.name);
+            e.has_stream = false;
+            set_modified(&mut e, meta.modified().ok());
+            writer
+                .push_archive_entry(e, None::<File>)
+                .map_err(|e| map_error(e, false))?;
+            ctl.add_file();
         }
     }
     Ok(())
@@ -462,24 +499,17 @@ fn create_inner(
 
 /// Entries from an opened archive, in the same shape as a listing.
 fn entries_from(archive: &sevenz_rust2::Archive) -> Vec<Entry> {
+    let encrypted = uses_aes(archive);
     archive
         .files
         .iter()
-        .map(|f| Entry {
-            path: f.name.clone(),
-            kind: if f.is_directory {
-                EntryKind::Directory
-            } else {
-                EntryKind::File
-            },
-            size: f.size,
-            packed: f.compressed_size,
-            crc: f.has_crc.then_some(f.crc as u32),
-            encrypted: false,
-            method: None,
-            mtime: None,
-        })
+        .map(|f| entry_from_archive(f, encrypted))
         .collect()
+}
+
+/// A path without a trailing directory slash, matching the update plan's names.
+fn plain_name(name: &str) -> &str {
+    name.trim_end_matches('/')
 }
 
 /// Updates a 7z archive without touching unaffected solid blocks.
@@ -495,10 +525,12 @@ pub(super) fn update(
     let pwd_given = options.password.is_some();
     let pwd_str = options.password.as_deref().unwrap_or("");
 
-    // An encrypted header makes every entry unreadable without the password.
+    // An encrypted header makes every entry unreadable without the password. The reader
+    // reports PasswordRequired when the encoded header has an AES coder and no password is
+    // given, and MaybeBadPassword when decoding it fails for another password reason.
     let header_encrypted = matches!(
         open_with(dest, Password::empty()),
-        Err(sevenz_rust2::Error::MaybeBadPassword(_))
+        Err(sevenz_rust2::Error::PasswordRequired | sevenz_rust2::Error::MaybeBadPassword(_))
     );
 
     if !pwd_given {
@@ -518,9 +550,15 @@ pub(super) fn update(
     let archive = reader.archive().clone();
     // Close the reader: Windows will not let the final rename replace a file still open here.
     drop(reader);
-    let encrypted = uses_aes(&archive);
+    // A header-encrypted archive can have no content blocks at all (only directories or empty
+    // files); it is still encrypted and must stay encrypted after an update.
+    let encrypted = uses_aes(&archive) || header_encrypted;
     let plan = upd::plan_for(&entries_from(&archive), changes)?;
     let tmp = crate::atomic::temp_sibling(dest)?;
+    let workdir = tempfile::Builder::new()
+        .prefix("airpack-7z-")
+        .tempdir()
+        .map_err(|e| Error::io(std::env::temp_dir(), e))?;
     let result = (|| -> Result<super::update::UpdateReport> {
         let mut src = File::open(dest).map_err(|e| Error::io(dest, e))?;
         if encrypted {
@@ -573,17 +611,19 @@ pub(super) fn update(
                 let dec = BlockDecoder::new(threads, block_index, &archive, &pwd, &mut src);
                 dec.entries().iter().map(|e| e.name.clone()).collect()
             };
-            let affected = block_names
-                .iter()
-                .any(|n| plan.remove.contains(n) || plan.replace.contains(n));
+            let affected = block_names.iter().any(|n| {
+                let n = plain_name(n);
+                plan.remove.contains(n) || plan.replace.contains(n)
+            });
             if !affected {
                 // No entry changes inside the block: copy its packed bytes and only rename names.
                 writer
                     .push_raw_block(&archive, block_index, &mut src, |e| {
+                        let name = plain_name(&e.name);
                         plan.rename
-                            .get(&e.name)
+                            .get(name)
                             .cloned()
-                            .unwrap_or_else(|| e.name.clone())
+                            .unwrap_or_else(|| name.to_string())
                     })
                     .map_err(|e| map_error(e, pwd_given))?;
                 continue;
@@ -594,18 +634,21 @@ pub(super) fn update(
                 let dec = BlockDecoder::new(threads, block_index, &archive, &pwd, &mut src);
                 let mut counter = 0usize;
                 dec.for_each_entries(&mut |entry: &ArchiveEntry, data: &mut dyn Read| {
-                    if plan.remove.contains(&entry.name) || plan.replace.contains(&entry.name) {
+                    let name = plain_name(&entry.name);
+                    if plan.remove.contains(name) || plan.replace.contains(name) {
                         let mut sink = std::io::sink();
                         std::io::copy(data, &mut sink)
                             .map_err(|e| sevenz_rust2::Error::Io(e, "drain".into()))?;
                         return Ok(true);
                     }
                     let mut kept = entry.clone();
-                    if let Some(n) = plan.rename.get(&entry.name) {
-                        kept.name = n.clone();
-                    }
+                    kept.name = plan
+                        .rename
+                        .get(name)
+                        .cloned()
+                        .unwrap_or_else(|| name.to_string());
                     counter += 1;
-                    let tp = tmp.with_extension(format!("part{counter}"));
+                    let tp = workdir.path().join(format!("part{counter}"));
                     let mut f = File::create(&tp).map_err(|e| {
                         sevenz_rust2::Error::Io(e, "temp file for block entry".into())
                     })?;
@@ -642,13 +685,16 @@ pub(super) fn update(
             if e.has_stream {
                 continue;
             }
-            if plan.remove.contains(&e.name) || plan.replace.contains(&e.name) {
+            let name = plain_name(&e.name);
+            if plan.remove.contains(name) || plan.replace.contains(name) {
                 continue;
             }
             let mut kept = e.clone();
-            if let Some(n) = plan.rename.get(&e.name) {
-                kept.name = n.clone();
-            }
+            kept.name = plan
+                .rename
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| name.to_string());
             writer
                 .push_archive_entry(kept, None::<File>)
                 .map_err(|e| map_error(e, pwd_given))?;
@@ -665,9 +711,9 @@ pub(super) fn update(
         upd::finish_for(&tmp, dest)?;
         Ok(upd::counts_for(&plan))
     })();
+    drop(workdir);
     if result.is_err() {
         crate::atomic::cleanup(&tmp);
     }
-    let _ = encrypted;
     result
 }

@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use super::Source;
@@ -18,9 +19,9 @@ use crate::error::{Error, Result};
 pub enum Change {
     /// Add a file or directory, replacing an entry with the same name.
     Add(Source),
-    /// Remove the entry with this path.
+    /// Remove the entry with this path. A path that is not in the archive is ignored.
     Remove(String),
-    /// Rename an entry.
+    /// Rename an entry. A current path that is not in the archive is ignored.
     Rename {
         /// The current path.
         from: String,
@@ -74,46 +75,70 @@ pub(super) struct Plan {
 }
 
 fn plan(existing: &[super::Entry], changes: &[Change]) -> Result<Plan> {
+    // A directory entry may be stored with a trailing slash, as tar writes it. Every name in
+    // the plan is without one, and the backends match on names without one.
+    let plain = |name: &str| name.trim_end_matches('/').to_string();
     let mut remove = BTreeSet::new();
     let mut replace = BTreeSet::new();
     let mut rename = BTreeMap::new();
     let mut adds = Vec::new();
-    let mut current: BTreeSet<String> = existing.iter().map(|e| e.path.clone()).collect();
+    let mut current: BTreeSet<String> = BTreeSet::new();
+    for e in existing {
+        let name = plain(&e.path);
+        if !current.insert(name) {
+            // Two entries whose names differ only by a trailing slash: the archive is damaged.
+            return Err(Error::DuplicateNames);
+        }
+    }
+    let existing_names = current.clone();
 
     for change in changes {
         match change {
             Change::Add(src) => {
-                crate::safety::validate(&src.name)?;
-                replace.insert(src.name.clone());
+                crate::safety::validate_source(&src.name)?;
+                replace.insert(plain(&src.name));
                 adds.push(src.clone());
             }
             Change::Remove(path) => {
-                remove.insert(path.clone());
+                remove.insert(plain(path));
             }
             Change::Rename { from, to } => {
-                crate::safety::validate(to)?;
-                rename.insert(from.clone(), to.clone());
+                // A name written into the archive: it must not have a "." component, which a
+                // reader would drop and so never find the entry again by its folder.
+                crate::safety::validate_source(to)?;
+                rename.insert(plain(from), plain(to));
             }
         }
     }
-    let replaced = replace.iter().filter(|n| current.contains(*n)).count() as u64;
-    let removed = remove.iter().filter(|n| current.contains(*n)).count() as u64;
-    let renamed = rename.keys().filter(|n| current.contains(*n)).count() as u64;
+    // Renaming a name that is not in the archive changes nothing, like removing one that is
+    // not there. It also must not add a target to the expected entries that will not exist.
+    let rename: BTreeMap<String, String> = rename
+        .into_iter()
+        .filter(|(from, _)| existing_names.contains(from))
+        .collect();
+    let replaced = replace
+        .iter()
+        .filter(|n| existing_names.contains(*n))
+        .count() as u64;
+    let removed = remove
+        .iter()
+        .filter(|n| existing_names.contains(*n))
+        .count() as u64;
+    let renamed = rename.len() as u64;
 
     let renamed_from: BTreeSet<String> = rename.keys().cloned().collect();
-    let renamed_to: Vec<String> = rename.values().cloned().collect();
     current.retain(|n| !remove.contains(n) && !replace.contains(n) && !renamed_from.contains(n));
-    for to in renamed_to {
+    for to in rename.values() {
         if !current.insert(to.clone()) {
             return Err(Error::DuplicateNames);
         }
     }
     let mut added_names = BTreeSet::new();
     for src in &adds {
-        if !added_names.insert(src.name.clone()) {
+        let name = plain(&src.name);
+        if !added_names.insert(name.clone()) || !current.insert(name) {
             return Err(Error::DuplicateNames);
         }
-        current.insert(src.name.clone());
     }
     let mut expected: Vec<String> = current.into_iter().collect();
     expected.sort();
@@ -178,6 +203,11 @@ fn verify(path: &Path, expected: &[String], password: Option<&str>) -> Result<()
             password: password.map(str::to_string),
         },
     )?;
+    verify_listing(&info, expected)
+}
+
+/// The same check on a listing already read.
+fn verify_listing(info: &super::ArchiveInfo, expected: &[String]) -> Result<()> {
     let mut actual: Vec<String> = Vec::with_capacity(info.entries.len());
     for e in &info.entries {
         let mut name = e.path.clone();
@@ -246,29 +276,70 @@ fn zip_update(
     let result = (|| -> Result<UpdateReport> {
         let mut src = zip::ZipArchive::new(File::open(dest).map_err(|e| Error::io(dest, e))?)
             .map_err(Error::Zip)?;
+        let mut raw_src = File::open(dest).map_err(|e| Error::io(dest, e))?;
         let out = File::create(&tmp).map_err(|e| Error::io(&tmp, e))?;
         let mut zip = zip::ZipWriter::new(out).set_auto_large_file();
+        let mut dos_patches: Vec<DosPatch> = Vec::new();
         for i in 0..src.len() {
             ctl.check()?;
             let f = src.by_index_raw(i).map_err(Error::Zip)?;
-            let name = f
+            // Directory entries are stored with a trailing slash, while the plan and the
+            // listing name them without one.
+            let raw = f
                 .name()
-                .map_err(|_| Error::Corrupt("non-UTF-8 entry name".into()))?
-                .to_string();
-            if plan.remove.contains(&name) || plan.replace.contains(&name) {
+                .map_err(|_| Error::Corrupt("non-UTF-8 entry name".into()))?;
+            let name = raw.trim_end_matches('/');
+            let is_dir = f.is_dir();
+            if plan.remove.contains(name) || plan.replace.contains(name) {
                 continue;
             }
-            let new_name = plan.rename.get(&name).cloned().unwrap_or(name);
-            zip.raw_copy_file_rename(f, new_name).map_err(Error::Zip)?;
+            let renamed = plan.rename.get(name).cloned();
+            let invalid_dos = f.last_modified().is_none();
+            let output_name = match &renamed {
+                Some(to) => directory_entry_name(to, is_dir).into_bytes(),
+                None => f.name_raw().to_vec(),
+            };
+            if invalid_dos {
+                let local_offset = f
+                    .header_start()
+                    .checked_add(10)
+                    .ok_or_else(|| Error::Corrupt("zip: local header offset overflow".into()))?;
+                let central_offset = f
+                    .central_header_start()
+                    .checked_add(12)
+                    .ok_or_else(|| Error::Corrupt("zip: central header offset overflow".into()))?;
+                let (local_time, local_date) = read_dos_fields(&mut raw_src, local_offset)?;
+                let (central_time, central_date) = read_dos_fields(&mut raw_src, central_offset)?;
+                dos_patches.push(DosPatch {
+                    name: output_name,
+                    local_time,
+                    local_date,
+                    central_time,
+                    central_date,
+                });
+            }
+            match renamed {
+                Some(to) => {
+                    let new_name = directory_entry_name(&to, is_dir);
+                    zip.raw_copy_file_rename(f, new_name).map_err(Error::Zip)?;
+                }
+                None => {
+                    // The stored name, its directory spelling and its metadata stay as they
+                    // were; rebuilding every directory name would change names like `dir//`.
+                    zip.raw_copy_file(f).map_err(Error::Zip)?;
+                }
+            }
         }
         // Windows refuses to replace a file another handle still has open, so close the
         // source archive before the final rename.
         drop(src);
+        drop(raw_src);
         for src in &plan.adds {
             ctl.check()?;
             zip_fmt::write_source(&mut zip, src, options.level, write_pwd, ctl)?;
         }
-        zip.finish().map_err(Error::Zip)?;
+        drop(zip.finish().map_err(Error::Zip)?);
+        patch_dos_fields(&tmp, &dos_patches)?;
         verify(&tmp, &plan.expected, write_pwd)?;
         finish(&tmp, dest)?;
         Ok(counts(&plan))
@@ -279,6 +350,87 @@ fn zip_update(
     result
 }
 
+/// The stored name for a directory entry, keeping the slash convention zip uses.
+fn directory_entry_name(name: &str, is_dir: bool) -> String {
+    if is_dir && !name.ends_with('/') && !name.ends_with('\\') {
+        format!("{name}/")
+    } else {
+        name.to_string()
+    }
+}
+
+/// The raw DOS fields of an entry whose date is not representable as a [`zip::DateTime`].
+struct DosPatch {
+    name: Vec<u8>,
+    local_time: u16,
+    local_date: u16,
+    central_time: u16,
+    central_date: u16,
+}
+
+fn read_dos_fields(file: &mut File, offset: u64) -> Result<(u16, u16)> {
+    let mut bytes = [0u8; 4];
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|e| Error::io("<zip header>", e))?;
+    file.read_exact(&mut bytes)
+        .map_err(|e| Error::Corrupt(format!("zip: truncated entry header: {e}")))?;
+    let time = u16::from_le_bytes([bytes[0], bytes[1]]);
+    let date = u16::from_le_bytes([bytes[2], bytes[3]]);
+    Ok((time, date))
+}
+
+fn write_dos_fields(file: &mut File, offset: u64, time: u16, date: u16) -> Result<()> {
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|e| Error::io("<zip header>", e))?;
+    file.write_all(&time.to_le_bytes())
+        .map_err(|e| Error::io("<zip header>", e))?;
+    file.write_all(&date.to_le_bytes())
+        .map_err(|e| Error::io("<zip header>", e))?;
+    Ok(())
+}
+
+/// Restores raw DOS date/time fields that the zip writer would replace with the current time.
+fn patch_dos_fields(path: &Path, patches: &[DosPatch]) -> Result<()> {
+    if patches.is_empty() {
+        return Ok(());
+    }
+    let mut archive = zip::ZipArchive::new(File::open(path).map_err(|e| Error::io(path, e))?)
+        .map_err(Error::Zip)?;
+    let mut offsets = Vec::new();
+    for i in 0..archive.len() {
+        let entry = archive.by_index_raw(i).map_err(Error::Zip)?;
+        if let Some(patch) = patches
+            .iter()
+            .find(|p| p.name.as_slice() == entry.name_raw())
+        {
+            offsets.push((entry.header_start(), entry.central_header_start(), patch));
+        }
+    }
+    drop(archive);
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|e| Error::io(path, e))?;
+    for (local, central, patch) in offsets {
+        let local_at = local
+            .checked_add(10)
+            .ok_or_else(|| Error::Corrupt("zip: local header offset overflow".into()))?;
+        write_dos_fields(&mut file, local_at, patch.local_time, patch.local_date)?;
+        let central_at = central
+            .checked_add(12)
+            .ok_or_else(|| Error::Corrupt("zip: central header offset overflow".into()))?;
+        write_dos_fields(
+            &mut file,
+            central_at,
+            patch.central_time,
+            patch.central_date,
+        )?;
+    }
+    file.flush().map_err(|e| Error::io(path, e))?;
+    Ok(())
+}
+
 // Silicon: shared helpers used by the 7z and tar updaters live here to keep the plan rules in
 // one place; the backend modules call back for the format-specific parts.
 pub(super) fn plan_for(entries: &[super::Entry], changes: &[Change]) -> Result<Plan> {
@@ -287,6 +439,30 @@ pub(super) fn plan_for(entries: &[super::Entry], changes: &[Change]) -> Result<P
 
 pub(super) fn verify_for(path: &Path, expected: &[String], password: Option<&str>) -> Result<()> {
     verify(path, expected, password)
+}
+
+/// Checks a written tar archive as the format it was written as. A tar emptied of every entry
+/// has no header left to recognise it by, which a listing by content would refuse.
+pub(super) fn verify_tar(
+    path: &Path,
+    dest: &Path,
+    format: FormatId,
+    expected: &[String],
+) -> Result<()> {
+    let info = super::tar_fmt::list(path, format)?;
+    verify_listing(&info, expected)?;
+    match super::detect_named(path, dest) {
+        Ok(detected) if detected == format => Ok(()),
+        Ok(detected) => Err(Error::VerificationFailed(format!(
+            "written archive detects as {}, not {}",
+            detected.name(),
+            format.name()
+        ))),
+        Err(_) => Err(Error::VerificationFailed(format!(
+            "written archive no longer detects as {}",
+            format.name()
+        ))),
+    }
 }
 
 pub(super) fn finish_for(tmp: &Path, dest: &Path) -> Result<()> {

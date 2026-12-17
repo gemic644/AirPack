@@ -1,8 +1,9 @@
 //! ZIP: listing, extraction, testing and creation.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{Read, Seek, Write};
 use std::path::Path;
+use std::time::SystemTime;
 
 use zip::read::ZipReadOptions;
 use zip::write::SimpleFileOptions;
@@ -15,13 +16,85 @@ use super::{
 use crate::error::{Error, Result};
 use crate::model::{ArchiveInfo, EntryKind};
 use crate::safety::{self, Written};
+use crate::time::{self, Civil};
 
 fn map_zip_error(e: zip::result::ZipError) -> Error {
     match e {
         zip::result::ZipError::InvalidPassword => Error::WrongPasswordOrCorrupt,
+        zip::result::ZipError::UnsupportedArchive(m)
+            if m == zip::result::ZipError::PASSWORD_REQUIRED =>
+        {
+            Error::PasswordRequired
+        }
         zip::result::ZipError::UnsupportedArchive(m) => Error::NotSupported(m.to_string()),
         other => Error::Zip(other),
     }
+}
+
+fn dos_datetime(wall: Civil) -> Option<zip::DateTime> {
+    let year = u16::try_from(wall.year).ok()?;
+    let month = u8::try_from(wall.month).ok()?;
+    let day = u8::try_from(wall.day).ok()?;
+    let hour = u8::try_from(wall.hour).ok()?;
+    let minute = u8::try_from(wall.minute).ok()?;
+    let second = u8::try_from(wall.second).ok()?;
+    zip::DateTime::from_date_and_time(year, month, day, hour, minute, second).ok()
+}
+
+/// The DOS wall clock for an instant, clamped into the range DOS can store.
+fn dos_datetime_clamped(secs: i64) -> zip::DateTime {
+    let wall = Civil::local(secs);
+    if wall.year < 1980 {
+        return zip::DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0)
+            .unwrap_or(zip::DateTime::DEFAULT);
+    }
+    if wall.year > 2107 {
+        return zip::DateTime::from_date_and_time(2107, 12, 31, 23, 59, 58)
+            .unwrap_or(zip::DateTime::DEFAULT);
+    }
+    dos_datetime(wall).unwrap_or(zip::DateTime::DEFAULT)
+}
+
+fn dos_wall_time(dt: zip::DateTime) -> Option<SystemTime> {
+    let wall = Civil {
+        year: i32::from(dt.year()),
+        month: u32::from(dt.month()),
+        day: u32::from(dt.day()),
+        hour: u32::from(dt.hour()),
+        minute: u32::from(dt.minute()),
+        second: u32::from(dt.second()),
+    };
+    time::from_unix_parts(wall.to_unix(), 0)
+}
+
+/// A zip entry's time: NTFS time, then extended timestamp, then the DOS wall clock.
+fn zip_mtime<R: Read>(f: &zip::read::ZipFile<'_, R>) -> (Option<SystemTime>, bool) {
+    let mut ntfs_time = None;
+    let mut unix_time = None;
+    for field in f.extra_data_fields() {
+        match field {
+            zip::ExtraField::Ntfs(ntfs) if ntfs_time.is_none() => {
+                // Some writers leave the NTFS time zero; that means no time, not 1601.
+                if ntfs.mtime() != 0 {
+                    ntfs_time = Some(ntfs.mtime());
+                }
+            }
+            zip::ExtraField::ExtendedTimestamp(ts) if unix_time.is_none() => {
+                unix_time = ts.mod_time();
+            }
+            _ => {}
+        }
+    }
+    if let Some(t) = ntfs_time.and_then(time::from_filetime) {
+        return (Some(t), true);
+    }
+    if let Some(t) = unix_time
+        .map(|secs| secs as i32)
+        .and_then(|secs| time::from_unix_parts(i64::from(secs), 0))
+    {
+        return (Some(t), true);
+    }
+    (f.last_modified().and_then(dos_wall_time), false)
 }
 
 /// Lists a zip archive.
@@ -42,6 +115,7 @@ pub(super) fn list(path: &Path, _options: &OpenOptions) -> Result<ArchiveInfo> {
         } else {
             EntryKind::File
         };
+        let (mtime, mtime_zone_known) = zip_mtime(&f);
         entries.push(Entry {
             path: name,
             kind,
@@ -50,7 +124,8 @@ pub(super) fn list(path: &Path, _options: &OpenOptions) -> Result<ArchiveInfo> {
             crc: Some(f.crc32()),
             encrypted: f.encrypted(),
             method: Some(format!("{:?}", f.compression())),
-            mtime: None,
+            mtime,
+            mtime_zone_known,
         });
     }
     Ok(ArchiveInfo {
@@ -290,6 +365,41 @@ fn create_inner(
     Ok(())
 }
 
+/// Adds the source's modification time to planned zip options.
+fn with_source_time<'k, 'n>(
+    mut opts: zip::write::FullFileOptions<'k, 'n>,
+    src: &Source,
+) -> Result<zip::write::FullFileOptions<'k, 'n>> {
+    let Ok(modified) = fs::metadata(&src.path).and_then(|m| m.modified()) else {
+        return Ok(opts);
+    };
+    let Some(secs) = time::unix_seconds(modified) else {
+        return Ok(opts.last_modified_time(zip::DateTime::DEFAULT));
+    };
+    // Windows shows the DOS field as the local clock time, so store the local wall clock.
+    // Times DOS cannot store are clamped rather than replaced by the current time.
+    opts = opts.last_modified_time(dos_datetime_clamped(secs));
+    if let Ok(signed) = i32::try_from(secs) {
+        // The extended timestamp field is a signed 32-bit Unix time.
+        let unix = u32::from_ne_bytes(signed.to_ne_bytes());
+        opts = opts
+            .with_extended_timestamp(Some(unix), None, None)
+            .map_err(map_zip_error)?;
+    } else if let Some(ticks) = filetime_from_secs(secs) {
+        // Outside signed 32-bit Unix time, keep the true instant in an NTFS extra field.
+        opts = opts.with_ntfs_times(ticks, 0, 0).map_err(map_zip_error)?;
+    }
+    Ok(opts)
+}
+
+/// A Windows FILETIME (100 ns intervals since 1601) for whole Unix seconds, when representable.
+fn filetime_from_secs(secs: i64) -> Option<u64> {
+    const EPOCH_DIFF_SECS: i64 = 11_644_473_600;
+    let since_1601 = secs.checked_add(EPOCH_DIFF_SECS)?;
+    let secs = u64::try_from(since_1601).ok()?;
+    secs.checked_mul(10_000_000)
+}
+
 /// Writes one source into an open zip writer.
 pub(super) fn write_source<W: Write + Seek>(
     zip: &mut ZipWriter<W>,
@@ -299,9 +409,15 @@ pub(super) fn write_source<W: Write + Seek>(
     ctl: &JobCtl,
 ) -> Result<()> {
     let level = level.unwrap_or(5).min(9);
+    if src.kind == EntryKind::File && (src.name.ends_with('/') || src.name.ends_with('\\')) {
+        return Err(Error::UnsafePath(src.name.clone()));
+    }
     if src.kind == EntryKind::Directory {
         let name = format!("{}/", src.name.trim_end_matches('/'));
-        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        let opts = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Stored)
+            .into_full_options();
+        let opts = with_source_time(opts, src)?;
         zip.add_directory(name, opts).map_err(map_zip_error)?;
         return Ok(());
     }
@@ -310,9 +426,10 @@ pub(super) fn write_source<W: Write + Seek>(
     } else {
         CompressionMethod::Deflated
     };
-    let mut opts = SimpleFileOptions::default()
+    let opts = SimpleFileOptions::default()
         .compression_method(method)
         .unix_permissions(0o644);
+    let mut opts = with_source_time(opts.into_full_options(), src)?;
     if level > 0 {
         opts = opts.compression_level(Some(i64::from(level)));
     }

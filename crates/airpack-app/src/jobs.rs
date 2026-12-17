@@ -73,6 +73,8 @@ pub struct Job {
     pub rx: Receiver<JobDone>,
     /// When it started.
     pub started: Instant,
+    /// Whether the status bar offers to cancel it.
+    pub cancellable: bool,
 }
 
 fn channel() -> (std::sync::mpsc::Sender<JobDone>, Receiver<JobDone>) {
@@ -104,6 +106,8 @@ pub fn spawn_list(path: PathBuf, password: Option<String>, waker: Waker) -> Job 
         ctl,
         rx,
         started: Instant::now(),
+        // Listing reads a whole archive in one go; there is no place to stop.
+        cancellable: false,
     }
 }
 
@@ -130,6 +134,7 @@ pub fn spawn_extract(
         ctl,
         rx,
         started: Instant::now(),
+        cancellable: true,
     }
 }
 
@@ -162,6 +167,7 @@ pub fn spawn_create(
         ctl,
         rx,
         started: Instant::now(),
+        cancellable: true,
     }
 }
 
@@ -191,20 +197,24 @@ pub fn spawn_test(
         ctl,
         rx,
         started: Instant::now(),
+        cancellable: true,
     }
 }
 
-/// Starts adding, removing or renaming entries in an existing archive.
+/// Starts adding, removing or renaming entries in an existing archive. `totals` is what the
+/// progress counts up to: the bytes and files being written, zero for what has no size.
 pub fn spawn_update(
     archive: PathBuf,
     format_id: FormatId,
     changes: Vec<Change>,
     options: UpdateOptions,
     label: String,
+    totals: (u64, u64),
     waker: Waker,
 ) -> Job {
     let (tx, rx) = channel();
     let ctl = JobCtl::new();
+    ctl.set_totals(totals.0, totals.1);
     let c = ctl.clone();
     let p = archive.clone();
     let pw = options.password.clone();
@@ -222,6 +232,7 @@ pub fn spawn_update(
         ctl,
         rx,
         started: Instant::now(),
+        cancellable: true,
     }
 }
 
@@ -243,13 +254,16 @@ fn extract_one(
     password: Option<String>,
     ctl: &JobCtl,
 ) -> Result<(PathBuf, tempfile::TempDir), Error> {
+    // The name comes from the archive. It is checked before it becomes a path, and the file
+    // is looked for by its checked parts, so that no name reaches outside the folder.
+    let safe = airpack_core::safety::validate(entry)?;
     let dir = tempfile::Builder::new()
         .prefix("airpack-preview-")
         .tempdir()
         .map_err(|e| Error::io(std::env::temp_dir(), e))?;
     let mut selected = std::collections::BTreeSet::new();
-    selected.insert(entry.to_string());
-    format::extract(
+    selected.insert(entry.trim_end_matches('/').to_string());
+    let report = format::extract(
         archive,
         dir.path(),
         &ExtractOptions {
@@ -261,9 +275,24 @@ fn extract_one(
         },
         ctl,
     )?;
-    let path = dir.path().join(entry);
-    if !path.exists() {
+    if !report.unsafe_entries.is_empty() {
+        return Err(Error::UnsafePath(entry.to_string()));
+    }
+    let mut path = dir.path().to_path_buf();
+    for part in &safe.parts {
+        path.push(part);
+    }
+    if !path.is_file() {
         return Err(Error::Corrupt(format!("{entry} was not extracted")));
+    }
+    // Writing never follows links; this says again that what was written is inside.
+    let inside = (|| {
+        let root = dir.path().canonicalize().ok()?;
+        let real = path.canonicalize().ok()?;
+        real.starts_with(root).then_some(())
+    })();
+    if inside.is_none() {
+        return Err(Error::UnsafePath(entry.to_string()));
     }
     Ok((path, dir))
 }
@@ -304,6 +333,7 @@ pub fn spawn_preview(
         ctl,
         rx,
         started: Instant::now(),
+        cancellable: true,
     }
 }
 
@@ -322,5 +352,104 @@ pub fn spawn_open(archive: PathBuf, entry: String, password: Option<String>, wak
         ctl,
         rx,
         started: Instant::now(),
+        cancellable: true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// CRC-32, as a zip entry stores it.
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for &byte in data {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xedb8_8320 & (0u32.wrapping_sub(crc & 1)));
+            }
+        }
+        !crc
+    }
+
+    /// A zip holding one stored entry, written by hand so that the entry's name can be
+    /// anything, including one that points outside.
+    fn zip_with_entry(path: &std::path::Path, name: &str, data: &[u8]) {
+        let name = name.as_bytes();
+        let crc = crc32(data);
+        let size = data.len() as u32;
+        let len = name.len() as u16;
+        let mut out = Vec::new();
+        out.extend_from_slice(b"PK\x03\x04");
+        out.extend_from_slice(&10u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&0u16.to_le_bytes()); // stored
+        out.extend_from_slice(&0u16.to_le_bytes()); // time
+        out.extend_from_slice(&0x21u16.to_le_bytes()); // date: 1980-01-01
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra
+        out.extend_from_slice(name);
+        out.extend_from_slice(data);
+        let central = out.len() as u32;
+        out.extend_from_slice(b"PK\x01\x02");
+        out.extend_from_slice(&20u16.to_le_bytes()); // version made by
+        out.extend_from_slice(&10u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0x21u16.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra
+        out.extend_from_slice(&0u16.to_le_bytes()); // comment
+        out.extend_from_slice(&0u16.to_le_bytes()); // disk
+        out.extend_from_slice(&0u16.to_le_bytes()); // internal attributes
+        out.extend_from_slice(&0u32.to_le_bytes()); // external attributes
+        out.extend_from_slice(&0u32.to_le_bytes()); // local header offset
+        out.extend_from_slice(name);
+        let central_len = out.len() as u32 - central;
+        out.extend_from_slice(b"PK\x05\x06");
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&central_len.to_le_bytes());
+        out.extend_from_slice(&central.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        std::fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn an_entry_name_cannot_reach_outside_the_preview_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("evil.zip");
+        zip_with_entry(&archive, "../evil.txt", b"owned\n");
+        let ctl = JobCtl::new();
+        for name in [
+            "../evil.txt",
+            "/etc/passwd",
+            "C:/Windows/win.ini",
+            "..\\..\\evil.txt",
+        ] {
+            let err = extract_one(&archive, name, None, &ctl).unwrap_err();
+            assert!(matches!(err, Error::UnsafePath(_)), "{name}: {err}");
+        }
+        // Nothing was written beside the archive either.
+        assert!(!tmp.path().join("evil.txt").exists());
+    }
+
+    #[test]
+    fn an_ordinary_entry_is_extracted_inside_the_preview_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("plain.zip");
+        zip_with_entry(&archive, "dir/a.txt", b"hello\n");
+        let (path, dir) = extract_one(&archive, "dir/a.txt", None, &JobCtl::new()).unwrap();
+        assert!(path.starts_with(dir.path()));
+        assert_eq!(std::fs::read(&path).unwrap(), b"hello\n");
     }
 }

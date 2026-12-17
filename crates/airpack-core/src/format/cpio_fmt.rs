@@ -756,6 +756,8 @@ fn collect_entry(
             encrypted: false,
             method: Some("CPIO".into()),
             mtime: raw.mtime,
+            // CPIO stores whole seconds since the epoch.
+            mtime_zone_known: raw.mtime.is_some(),
         },
         key,
     });

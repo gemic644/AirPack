@@ -16,6 +16,7 @@ use super::{
 use crate::error::{Error, Result};
 use crate::model::{ArchiveInfo, EntryKind};
 use crate::safety::{self, Written};
+use crate::time;
 
 fn map_error(e: rar_reader::Error) -> Error {
     use rar_reader::{Error as R, Unsupported};
@@ -65,6 +66,13 @@ pub(super) fn list(path: &Path, _options: &OpenOptions) -> Result<ArchiveInfo> {
     let mut entries = Vec::with_capacity(archive.entries().len());
     for e in archive.entries() {
         let is_dir = matches!(e.kind, RarKind::Directory);
+        let (mtime, mtime_zone_known) = match e.modified {
+            Some(dt) => {
+                let t = time::from_unix_parts(dt.unix_seconds(), dt.nanosecond);
+                (t, t.is_some() && dt.utc)
+            }
+            None => (None, false),
+        };
         entries.push(Entry {
             path: e.name.clone(),
             kind: if is_dir {
@@ -77,7 +85,8 @@ pub(super) fn list(path: &Path, _options: &OpenOptions) -> Result<ArchiveInfo> {
             crc: None,
             encrypted: e.encrypted,
             method: Some(method_text(e.method)),
-            mtime: None,
+            mtime,
+            mtime_zone_known,
         });
     }
     Ok(ArchiveInfo {

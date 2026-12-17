@@ -42,6 +42,17 @@ impl SafePath {
 ///
 /// This is the only place entry names become paths; every backend goes through it.
 pub fn validate(name: &str) -> Result<SafePath> {
+    validate_with(name, false)
+}
+
+/// Like [`validate`], and also refuses a `.` component. Entry names written into an archive
+/// must not have one: a reader would skip it, so the stored name would not be what was asked
+/// for. Names read from an archive may have it.
+pub fn validate_source(name: &str) -> Result<SafePath> {
+    validate_with(name, true)
+}
+
+fn validate_with(name: &str, refuse_dot: bool) -> Result<SafePath> {
     if name.is_empty() || name.contains('\0') {
         return Err(Error::UnsafePath("empty or NUL-containing name".into()));
     }
@@ -55,10 +66,10 @@ pub fn validate(name: &str) -> Result<SafePath> {
     }
     let mut parts = Vec::new();
     for part in unified.split('/') {
-        if part.is_empty() || part == "." {
+        if part.is_empty() || (part == "." && !refuse_dot) {
             continue;
         }
-        if part == ".." {
+        if part == "." || part == ".." {
             return Err(Error::UnsafePath(name.to_string()));
         }
         #[cfg(windows)]
@@ -424,6 +435,7 @@ mod tests {
     fn rejects_traversal_and_absolute_paths() {
         for bad in [
             "../evil",
+            "..",
             "a/../../b",
             "/etc/passwd",
             "C:/x",
@@ -431,9 +443,34 @@ mod tests {
             "a\\..\\b",
             "",
             "a\0b",
+            ".",
         ] {
             assert!(validate(bad).is_err(), "{bad:?} should be rejected");
         }
+    }
+
+    #[test]
+    fn a_dot_in_a_name_read_from_an_archive_means_nothing() {
+        // Entry names in archives are often written with a leading "./"; reading them must
+        // keep working, and the component is dropped.
+        assert_eq!(validate("./a").unwrap().as_str(), "a");
+        assert_eq!(validate("a/./b").unwrap().as_str(), "a/b");
+        assert_eq!(validate("a/.").unwrap().as_str(), "a");
+        assert_eq!(
+            validate("dir\\sub//file.txt").unwrap().parts,
+            ["dir", "sub", "file.txt"]
+        );
+    }
+
+    #[test]
+    fn a_name_written_into_an_archive_must_not_have_a_dot_component() {
+        for bad in [".", "./a", "a/./b", "a/."] {
+            assert!(
+                validate_source(bad).is_err(),
+                "{bad:?} should be refused as a source name"
+            );
+        }
+        assert_eq!(validate_source("a/b").unwrap().as_str(), "a/b");
     }
 
     #[test]

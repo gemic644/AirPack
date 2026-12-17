@@ -30,6 +30,9 @@ pub struct Entry {
     pub method: Option<String>,
     /// Last modification time, when the format reports it.
     pub mtime: Option<SystemTime>,
+    /// Whether `mtime` is an absolute instant (`true`) or a wall clock with no time zone (`false`),
+    /// such as the DOS time of a zip entry. Irrelevant when `mtime` is `None`.
+    pub mtime_zone_known: bool,
 }
 
 impl Entry {
@@ -44,6 +47,7 @@ impl Entry {
             encrypted: false,
             method: None,
             mtime: None,
+            mtime_zone_known: false,
         }
     }
 
@@ -58,6 +62,7 @@ impl Entry {
             encrypted: false,
             method: None,
             mtime: None,
+            mtime_zone_known: false,
         }
     }
 

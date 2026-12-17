@@ -2,6 +2,7 @@
 
 use std::fs::File;
 use std::path::Path;
+use std::time::SystemTime;
 
 use cab::Cabinet;
 
@@ -11,6 +12,7 @@ use super::{
 use crate::error::{Error, Result};
 use crate::model::ArchiveInfo;
 use crate::safety::{self, Written};
+use crate::time;
 
 fn open(path: &Path) -> Result<Cabinet<File>> {
     let file = File::open(path).map_err(|e| Error::io(path, e))?;
@@ -26,15 +28,21 @@ fn display_name(stored: &str) -> String {
     stored.replace('\\', "/")
 }
 
-/// The files of a cabinet, as (stored name, display name, size).
-fn files(cabinet: &Cabinet<File>) -> Vec<(String, String, u64)> {
+/// The files of a cabinet, as (stored name, display name, size, modification time).
+fn files(cabinet: &Cabinet<File>) -> Vec<(String, String, u64, Option<SystemTime>)> {
     let mut out = Vec::new();
     for folder in cabinet.folder_entries() {
         for e in folder.file_entries() {
+            // The cabinet stores the MS-DOS local wall clock, which carries no time zone.
+            let mtime = e.datetime().and_then(|dt| {
+                let utc = dt.assume_utc();
+                time::from_unix_parts(utc.unix_timestamp(), utc.nanosecond())
+            });
             out.push((
                 e.name().to_string(),
                 display_name(e.name()),
                 u64::from(e.uncompressed_size()),
+                mtime,
             ));
         }
     }
@@ -46,9 +54,11 @@ pub(super) fn list(path: &Path) -> Result<ArchiveInfo> {
     let cabinet = open(path)?;
     let stored = files(&cabinet);
     let mut entries = Vec::with_capacity(stored.len());
-    for (_, name, size) in stored {
+    for (_, name, size, mtime) in stored {
         let mut entry = Entry::file(name, size);
         entry.method = Some("CAB".into());
+        entry.mtime = mtime;
+        entry.mtime_zone_known = false;
         entries.push(entry);
     }
     Ok(ArchiveInfo {
@@ -67,13 +77,13 @@ pub(super) fn extract(
 ) -> Result<ExtractReport> {
     let mut cabinet = open(path)?;
     let stored = files(&cabinet);
-    let declared: u64 = stored.iter().map(|(_, _, size)| *size).sum();
+    let declared: u64 = stored.iter().map(|(_, _, size, _)| *size).sum();
     options.limits.check_declared(stored.len(), declared)?;
 
     let root = safety::SafeRoot::new(dest)?;
     let archive_bytes = archive_size(path);
     let mut report = ExtractReport::default();
-    for (stored_name, name, _) in stored {
+    for (stored_name, name, _, _) in stored {
         ctl.check()?;
         if !options.selection.includes(&name) {
             continue;
@@ -121,8 +131,11 @@ pub(super) fn extract(
 pub(super) fn test(path: &Path, limits: Limits, ctl: &JobCtl) -> Result<TestReport> {
     let mut cabinet = open(path)?;
     let stored = files(&cabinet);
-    let names: Vec<String> = stored.iter().map(|(stored, _, _)| stored.clone()).collect();
-    let declared: u64 = stored.iter().map(|(_, _, size)| *size).sum();
+    let names: Vec<String> = stored
+        .iter()
+        .map(|(stored, _, _, _)| stored.clone())
+        .collect();
+    let declared: u64 = stored.iter().map(|(_, _, size, _)| *size).sum();
     limits.check_declared(names.len(), declared)?;
     let archive_bytes = archive_size(path);
     let mut files = 0u64;

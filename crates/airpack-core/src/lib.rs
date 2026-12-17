@@ -18,6 +18,7 @@ pub mod safety;
 pub mod sfx;
 pub mod size;
 pub mod sources;
+pub mod time;
 
 pub use error::{Error, Result};
 pub use format::{

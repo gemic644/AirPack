@@ -3,7 +3,7 @@
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use super::{
     CreateOptions, Entry, ExtractOptions, ExtractReport, FormatId, JobCtl, Limits, OpenOptions,
@@ -13,6 +13,7 @@ use crate::atomic;
 use crate::error::{Error, Result};
 use crate::model::{ArchiveInfo, EntryKind};
 use crate::safety::{self, Written};
+use crate::time;
 
 /// Opens the decompressor for a tar variant.
 pub(super) fn reader(path: &Path, format: FormatId) -> Result<Box<dyn Read>> {
@@ -39,17 +40,143 @@ fn path_string(path: &Path) -> String {
     s.trim_start_matches("./").to_string()
 }
 
+/// Whether a normalized tar name denotes the archive root itself.
+fn is_root_name(name: &str) -> bool {
+    name.is_empty() || name == "."
+}
+
+/// The mtime in a tar header, including GNU base-256 negative values.
+fn header_mtime(header: &tar::Header) -> Option<i64> {
+    let raw = header.as_bytes().get(136..148)?;
+    if raw.first().is_some_and(|b| b & 0x80 != 0) {
+        // GNU base-256: the top bit of the first byte is the flag and the remaining bits
+        // are a big-endian two's complement integer.
+        let mut value = i128::from(raw.first().copied()? & 0x7F);
+        for byte in raw.iter().skip(1) {
+            value = (value << 8) | i128::from(*byte);
+        }
+        if raw.first().is_some_and(|b| b & 0x40 != 0) {
+            value -= 1i128 << (7 + 8 * (raw.len().saturating_sub(1)));
+        }
+        i64::try_from(value).ok()
+    } else {
+        let end = raw.iter().position(|b| *b == 0).unwrap_or(raw.len());
+        let text = std::str::from_utf8(raw.get(..end)?).ok()?.trim();
+        if text.is_empty() {
+            return None;
+        }
+        i64::try_from(u64::from_str_radix(text, 8).ok()?).ok()
+    }
+}
+
+fn unix_time(secs: i64) -> Option<SystemTime> {
+    time::from_unix_parts(secs, 0)
+}
+
+/// Parses a PAX `mtime` value, which may be fractional and negative.
+fn parse_pax_time(value: &[u8]) -> Option<SystemTime> {
+    let text = std::str::from_utf8(value).ok()?;
+    let (negative, text) = match text.as_bytes().first()? {
+        b'-' => (true, text.get(1..)?),
+        b'+' => (false, text.get(1..)?),
+        _ => (false, text),
+    };
+    if text.is_empty() {
+        return None;
+    }
+    let (whole_text, frac_text) = match text.split_once('.') {
+        Some((whole, frac)) => (whole, Some(frac)),
+        None => (text, None),
+    };
+    if whole_text.is_empty() && frac_text.is_none_or(str::is_empty) {
+        return None;
+    }
+    if whole_text.is_empty() && negative {
+        return None;
+    }
+    let whole: i64 = if whole_text.is_empty() {
+        0
+    } else {
+        whole_text.parse::<i64>().ok().filter(|v| *v >= 0)?
+    };
+    let mut nanos = 0u32;
+    if let Some(frac) = frac_text {
+        if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let digits = frac.as_bytes().get(..frac.len().min(9))?;
+        let mut value = 0u32;
+        for digit in digits {
+            value = value
+                .checked_mul(10)?
+                .checked_add(u32::from(digit - b'0'))?;
+        }
+        let scale = 10u32.pow(9 - digits.len() as u32);
+        nanos = value.checked_mul(scale)?;
+    }
+    if negative {
+        if nanos == 0 {
+            time::from_unix_parts(whole.checked_neg()?, 0)
+        } else {
+            let secs = whole.checked_neg()?.checked_sub(1)?;
+            time::from_unix_parts(secs, 1_000_000_000 - nanos)
+        }
+    } else {
+        time::from_unix_parts(whole, nanos)
+    }
+}
+
+/// Reads a tar entry's PAX mtime, if it has one.
+fn pax_mtime<R: Read>(entry: &mut tar::Entry<'_, R>) -> Result<Option<SystemTime>> {
+    let Some(extensions) = entry
+        .pax_extensions()
+        .map_err(|e| Error::Corrupt(format!("tar: {e}")))?
+    else {
+        return Ok(None);
+    };
+    let mut mtime = None;
+    for extension in extensions {
+        let extension = extension.map_err(|e| Error::Corrupt(format!("tar: {e}")))?;
+        if extension.key_bytes() == b"mtime" {
+            let parsed = parse_pax_time(extension.value_bytes())
+                .ok_or_else(|| Error::Corrupt("tar: invalid pax mtime".into()))?;
+            mtime = Some(parsed);
+        }
+    }
+    Ok(mtime)
+}
+
+/// Copies a tar entry's PAX records so they can be written again.
+fn collect_pax<R: Read>(entry: &mut tar::Entry<'_, R>) -> Result<Vec<(String, Vec<u8>)>> {
+    let Some(extensions) = entry
+        .pax_extensions()
+        .map_err(|e| Error::Corrupt(format!("tar: {e}")))?
+    else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for extension in extensions {
+        let extension = extension.map_err(|e| Error::Corrupt(format!("tar: {e}")))?;
+        let key = std::str::from_utf8(extension.key_bytes())
+            .map_err(|_| Error::Corrupt("tar: non-UTF-8 pax key".into()))?
+            .to_string();
+        out.push((key, extension.value_bytes().to_vec()));
+    }
+    Ok(out)
+}
+
 /// Lists entries from an open tar stream.
 pub(super) fn list_reader<R: Read>(reader: R) -> Result<ArchiveInfo> {
     let mut archive = tar::Archive::new(reader);
     let mut entries = Vec::new();
     let mut it = archive.entries().map_err(|e| Error::io("<archive>", e))?;
     loop {
-        let entry = match it.next() {
+        let mut entry = match it.next() {
             None => break,
             Some(Err(e)) => return Err(Error::Corrupt(format!("tar: {e}"))),
             Some(Ok(e)) => e,
         };
+        let pax_mtime = pax_mtime(&mut entry)?;
         let header = entry.header();
         let kind = if header.entry_type().is_dir() {
             EntryKind::Directory
@@ -64,16 +191,20 @@ pub(super) fn list_reader<R: Read>(reader: R) -> Result<ArchiveInfo> {
                 .path()
                 .map_err(|e| Error::Corrupt(format!("tar: {e}")))?,
         );
-        let mtime = unix_time(header.mtime().unwrap_or(0));
+        if is_root_name(&name) {
+            continue;
+        }
+        let mtime = pax_mtime.or_else(|| header_mtime(header).and_then(unix_time));
         entries.push(Entry {
             path: name,
             kind,
-            size: header.size().unwrap_or(0),
+            size: entry.size(),
             packed: 0,
             crc: None,
             encrypted: false,
             method: None,
             mtime,
+            mtime_zone_known: mtime.is_some(),
         });
     }
     let format = FormatId::Tar;
@@ -82,10 +213,6 @@ pub(super) fn list_reader<R: Read>(reader: R) -> Result<ArchiveInfo> {
         entries,
         duplicate_names: false,
     })
-}
-
-fn unix_time(secs: u64) -> Option<SystemTime> {
-    SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(secs))
 }
 
 /// Lists a tar-family archive.
@@ -139,6 +266,9 @@ pub(super) fn extract_reader<R: Read>(
                 .path()
                 .map_err(|e| Error::Corrupt(format!("tar: {e}")))?,
         );
+        if is_root_name(&name) {
+            continue;
+        }
         if !options.selection.includes(&name) {
             continue;
         }
@@ -229,7 +359,7 @@ pub(super) fn test_reader<R: Read>(
         if !entry.header().entry_type().is_file() && !entry.header().entry_type().is_dir() {
             continue;
         }
-        let size = entry.header().size().unwrap_or(0);
+        let size = entry.size();
         if entry.header().entry_type().is_dir() {
             continue;
         }
@@ -336,6 +466,35 @@ fn open_out(file: File, format: FormatId, level: u8) -> Result<Out> {
     })
 }
 
+/// Writes an mtime into a tar header, using GNU base-256 for negative times.
+fn set_header_mtime(header: &mut tar::Header, secs: i64) {
+    if secs >= 0 {
+        if let Ok(secs) = u64::try_from(secs) {
+            header.set_mtime(secs);
+        }
+        return;
+    }
+    let bytes = header.as_mut_bytes();
+    let Some(field) = bytes.get_mut(136..148) else {
+        return;
+    };
+    let mut value = i128::from(secs);
+    for slot in field.iter_mut().rev() {
+        *slot = (value & 0xFF) as u8;
+        value >>= 8;
+    }
+    if let Some(first) = field.first_mut() {
+        *first |= 0x80;
+    }
+}
+
+/// Copies a source's modification time (whole seconds since the epoch) into a tar header.
+fn set_source_mtime(header: &mut tar::Header, meta: &std::fs::Metadata) {
+    if let Some(secs) = meta.modified().ok().and_then(time::unix_seconds) {
+        set_header_mtime(header, secs);
+    }
+}
+
 /// Appends one source to an open tar builder.
 fn append_source(
     builder: &mut tar::Builder<Out>,
@@ -348,19 +507,21 @@ fn append_source(
         header.set_entry_type(tar::EntryType::Directory);
         header.set_size(0);
         header.set_mode(0o755);
+        if let Ok(meta) = std::fs::metadata(&src.path) {
+            set_source_mtime(&mut header, &meta);
+        }
         builder
             .append_data(&mut header, &src.name, std::io::empty())
             .map_err(|e| Error::io(dest, e))?;
         return Ok(());
     }
     let mut input = File::open(&src.path).map_err(|e| Error::io(&src.path, e))?;
-    let size = input
-        .metadata()
-        .map(|m| m.len())
-        .map_err(|e| Error::io(&src.path, e))?;
+    let meta = input.metadata().map_err(|e| Error::io(&src.path, e))?;
+    let size = meta.len();
     header.set_entry_type(tar::EntryType::Regular);
     header.set_size(size);
     header.set_mode(0o644);
+    set_source_mtime(&mut header, &meta);
     let mut wrapped = crate::job::CountingReader::new(&mut input, ctl.clone(), 64 * 1024);
     builder
         .append_data(&mut header, &src.name, &mut wrapped)
@@ -413,15 +574,41 @@ pub(super) fn update(
             for entry in it {
                 ctl.check()?;
                 let mut entry = entry.map_err(|e| Error::Corrupt(format!("tar: {e}")))?;
-                let name = path_string(
+                let mut pax = collect_pax(&mut entry)?;
+                let stored = path_string(
                     &entry
                         .path()
                         .map_err(|e| Error::Corrupt(format!("tar: {e}")))?,
                 );
-                if plan.remove.contains(&name) || plan.replace.contains(&name) {
+                if is_root_name(&stored) {
                     continue;
                 }
-                let new_name = plan.rename.get(&name).cloned().unwrap_or(name);
+                // The plan names directories without the slash tar stores them with.
+                let name = stored.trim_end_matches('/');
+                if plan.remove.contains(name) || plan.replace.contains(name) {
+                    continue;
+                }
+                let renamed = plan.rename.get(name).cloned();
+                let new_name = match &renamed {
+                    Some(to) if stored.ends_with('/') && !to.ends_with('/') => format!("{to}/"),
+                    Some(to) => to.clone(),
+                    None => stored.clone(),
+                };
+                if renamed.is_some() {
+                    for (key, value) in &mut pax {
+                        if key == "path" {
+                            *value = new_name.as_bytes().to_vec();
+                        }
+                    }
+                }
+                if !pax.is_empty() {
+                    builder
+                        .append_pax_extensions(
+                            pax.iter()
+                                .map(|(key, value)| (key.as_str(), value.as_slice())),
+                        )
+                        .map_err(|e| Error::io(&tmp, e))?;
+                }
                 let mut header = entry.header().clone();
                 builder
                     .append_data(&mut header, &new_name, &mut entry)
@@ -434,7 +621,7 @@ pub(super) fn update(
         }
         let out = builder.into_inner().map_err(|e| Error::io(&tmp, e))?;
         out.finish().map_err(|e| Error::io(&tmp, e))?;
-        upd::verify_for(&tmp, &plan.expected, None)?;
+        upd::verify_tar(&tmp, dest, format, &plan.expected)?;
         upd::finish_for(&tmp, dest)?;
         Ok(upd::counts_for(&plan))
     })();

@@ -16,7 +16,6 @@ bzip2.workspace = true
 liblzma.workspace = true
 zstd.workspace = true
 rar-reader.workspace = true
-iso9660.workspace = true
 cab.workspace = true
 tempfile.workspace = true
 sha2.workspace = true
@@ -33,6 +32,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
+    "Win32_System_Time",
     "Win32_System_WindowsProgramming",
 ] }
 

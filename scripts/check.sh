@@ -3,6 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# The reference images were recorded in this zone, where the modified times are shown.
+export TZ="${AIRPACK_TZ:-Asia/Shanghai}"
+
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace

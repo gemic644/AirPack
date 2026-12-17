@@ -120,6 +120,7 @@ pub(super) fn list(path: &Path, format: FormatId) -> Result<ArchiveInfo> {
                 encrypted: false,
                 method: Some(base.name().to_string()),
                 mtime: None,
+                mtime_zone_known: false,
             }],
             duplicate_names: false,
         }),

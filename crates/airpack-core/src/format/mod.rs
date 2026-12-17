@@ -48,14 +48,24 @@ pub enum Selection {
 
 impl Selection {
     /// Whether an entry is selected. Directories are selected when they contain a selected path.
+    ///
+    /// Trailing slashes are ignored on the name being tested, so a folder stored as `dir/` or
+    /// `dir` is selected by either spelling.
     pub fn includes(&self, name: &str) -> bool {
         match self {
             Selection::All => true,
             Selection::Paths(set) => {
-                set.contains(name)
-                    || set
-                        .iter()
-                        .any(|p| p.starts_with(name) && p.as_bytes().get(name.len()) == Some(&b'/'))
+                let name = name.trim_end_matches('/');
+                if set.contains(name) {
+                    return true;
+                }
+                // A path inside the folder `name` starts with `name/`. Asking for the first
+                // path from there on finds one without walking every selected path, which
+                // selecting thousands of entries in a large archive would otherwise do.
+                let inside = format!("{name}/");
+                set.range(inside.clone()..)
+                    .next()
+                    .is_some_and(|path| path.starts_with(&inside))
             }
         }
     }
@@ -151,6 +161,11 @@ pub struct CreateOptions {
 
 /// Detects the format of an archive.
 pub fn detect_format(path: &Path) -> Result<FormatId> {
+    detect_named(path, path)
+}
+
+/// Detects a file's format by its content but using another path's suffix.
+pub(super) fn detect_named(path: &Path, name: &Path) -> Result<FormatId> {
     if crate::sfx::read_payload(path)?.is_some() {
         return Err(Error::NotSupported(
             "SFX archives are read-only; extract them instead".into(),
@@ -159,10 +174,12 @@ pub fn detect_format(path: &Path) -> Result<FormatId> {
     let found = match detect::detect(path).map_err(|e| Error::io(path, e))? {
         Detected::Known(f) => f,
         Detected::Rar => return Ok(FormatId::Rar),
-        Detected::Unknown => return Err(Error::UnsupportedFormat),
+        Detected::Unknown => {
+            return detect::by_suffix(name).ok_or(Error::UnsupportedFormat);
+        }
     };
     // A gzip or bzip2 file named .tar.gz or .tgz holds a tar; .cpio.gz holds a cpio.
-    let by_name = detect::by_suffix(path);
+    let by_name = detect::by_suffix(name);
     Ok(match (found, by_name) {
         (FormatId::Gz, Some(FormatId::TarGz)) => FormatId::TarGz,
         (FormatId::Bz2, Some(FormatId::TarBz2)) => FormatId::TarBz2,
@@ -331,6 +348,9 @@ fn create_at(
     options: &CreateOptions,
     ctl: &JobCtl,
 ) -> Result<()> {
+    for src in sources {
+        crate::safety::validate_source(&src.name)?;
+    }
     match format {
         FormatId::Zip => zip_fmt::create(dest, sources, options, ctl),
         FormatId::SevenZip => sevenz_fmt::create(dest, sources, options, ctl),
@@ -413,4 +433,115 @@ pub(crate) fn sniff<R: Read>(mut reader: R) -> std::io::Result<(Sniffed, Vec<u8>
         Sniffed::Other
     };
     Ok((kind, head[..n].to_vec(), reader))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Selection;
+    use std::collections::BTreeSet;
+
+    fn paths(names: &[&str]) -> Selection {
+        Selection::Paths(names.iter().map(|n| n.to_string()).collect())
+    }
+
+    /// The rule as it was first written, kept as the reference for the faster test.
+    ///
+    /// Trailing slashes on the tested name do not matter; a selected path equal to the folded
+    /// name selects it, and any path with the folded name as a folder prefix selects it too.
+    fn includes_by_walking(selection: &Selection, name: &str) -> bool {
+        match selection {
+            Selection::All => true,
+            Selection::Paths(set) => {
+                let name = name.trim_end_matches('/');
+                set.contains(name)
+                    || set
+                        .iter()
+                        .any(|p| p.starts_with(name) && p.as_bytes().get(name.len()) == Some(&b'/'))
+            }
+        }
+    }
+
+    #[test]
+    fn selection_treats_trailing_slashes_as_the_same_name() {
+        let selection = paths(&["empty_dir", "files/a.txt", "docs/"]);
+        assert!(selection.includes("empty_dir"));
+        assert!(selection.includes("empty_dir/"));
+        assert!(selection.includes("empty_dir//"));
+        assert!(selection.includes("files"));
+        assert!(selection.includes("files/"));
+        assert!(selection.includes("docs"));
+        assert!(selection.includes("docs/"));
+        assert!(!selection.includes("empty_dir/sub"));
+        let selected_with_slash = paths(&["empty_dir/"]);
+        assert!(selected_with_slash.includes("empty_dir"));
+        assert!(selected_with_slash.includes("empty_dir/"));
+    }
+
+    #[test]
+    fn selection_covers_exact_names_and_the_folders_above_them() {
+        let selection = paths(&["files/a.txt", "files/sub/b.bin", "docs/x/y.txt"]);
+        assert!(selection.includes("files/a.txt"));
+        assert!(selection.includes("files/sub/b.bin"));
+        assert!(selection.includes("docs/x/y.txt"));
+        // The folders above a selected path come along, so that it has somewhere to go.
+        assert!(selection.includes("files"));
+        assert!(selection.includes("files/sub"));
+        assert!(selection.includes("docs"));
+        assert!(selection.includes("docs/x"));
+        // Nothing else: not what lies below a selected folder, nor names that start alike.
+        assert!(!selection.includes("files/other.txt"));
+        assert!(!selection.includes("files/sub/deeper/c.txt"));
+        assert!(!selection.includes("file"));
+        assert!(!selection.includes("doc"));
+        assert!(!selection.includes("docs/x/y.txt.bak"));
+        assert!(!selection.includes(""));
+        assert!(Selection::All.includes("anything"));
+        assert!(paths(&[]).is_empty());
+        assert!(!selection.is_empty());
+    }
+
+    #[test]
+    fn a_folder_is_not_confused_with_a_name_that_merely_starts_alike() {
+        // "files" must not match "files-2/x" or "filesystem/y", which share its first letters.
+        let selection = paths(&["files-2/x", "filesystem/y"]);
+        assert!(!selection.includes("files"));
+        assert!(!selection.includes("files/z"));
+        assert!(selection.includes("files-2"));
+        assert!(selection.includes("files-2/x"));
+        assert!(selection.includes("filesystem"));
+        assert!(selection.includes("filesystem/y"));
+    }
+
+    #[test]
+    fn selection_agrees_with_the_reference_for_every_name() {
+        let mut names: BTreeSet<String> = BTreeSet::new();
+        for a in ["a", "ab", "b"] {
+            for b in ["x", "xy", "y"] {
+                names.insert(format!("{a}/{b}"));
+                names.insert(format!("{a}/{b}/"));
+                names.insert(format!("{a}/{b}/deep"));
+                names.insert(format!("{a}/{b}/deep/"));
+                names.insert(format!("{a}-{b}"));
+            }
+            names.insert(format!("{a}/"));
+        }
+        names.insert("root".into());
+        names.insert("r".into());
+        let all: Vec<String> = names.iter().cloned().collect();
+        // Every set of up to three names, against every name.
+        for i in 0..all.len() {
+            for j in i..all.len() {
+                for k in j..all.len() {
+                    let selection = paths(&[&all[i], &all[j], &all[k]]);
+                    for name in &all {
+                        assert_eq!(
+                            selection.includes(name),
+                            includes_by_walking(&selection, name),
+                            "{name:?} against {selection:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

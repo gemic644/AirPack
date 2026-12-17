@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use md5::Md5;
 use sha1::Sha1;
@@ -17,6 +18,7 @@ use airpack_core::job::JobCtl;
 use airpack_core::limits::Limits;
 use airpack_core::model::EntryKind;
 use airpack_core::safety::Overwrite;
+use airpack_core::time::{self, Civil};
 use airpack_core::{Error, FormatId};
 
 struct Tree {
@@ -371,6 +373,240 @@ fn update_case(format_id: FormatId, name: &str) {
 }
 
 #[test]
+fn updating_a_folder_renames_or_removes_its_own_entry() {
+    for (format_id, name) in [
+        (FormatId::Zip, "folders.zip"),
+        (FormatId::SevenZip, "folders.7z"),
+        (FormatId::Tar, "folders.tar"),
+    ] {
+        let t = Tree::new();
+        let archive = t.path(name);
+        create(
+            &archive,
+            format_id,
+            &sources(&t.root),
+            CreateOptions::default(),
+        )
+        .unwrap();
+        let ctl = JobCtl::new();
+        let names = |archive: &Path| -> Vec<String> {
+            format::list(archive, &OpenOptions::default())
+                .unwrap()
+                .entries
+                .iter()
+                .map(|e| e.path.trim_end_matches('/').to_string())
+                .collect()
+        };
+
+        // The folder's own entry is renamed, and keeps its name as a folder.
+        format::update(
+            &archive,
+            format_id,
+            &[Change::Rename {
+                from: "files".into(),
+                to: "renamed".into(),
+            }],
+            &UpdateOptions::default(),
+            &ctl,
+        )
+        .unwrap_or_else(|e| panic!("{name}: rename folder: {e}"));
+        let info = format::list(&archive, &OpenOptions::default()).unwrap();
+        assert!(
+            info.entries.iter().any(
+                |e| e.path.trim_end_matches('/') == "renamed" && e.kind == EntryKind::Directory
+            ),
+            "{name}: the folder entry is renamed: {:?}",
+            names(&archive)
+        );
+        assert!(!names(&archive).iter().any(|p| p == "files"), "{name}");
+        // What lies under the folder keeps its own names.
+        assert!(names(&archive).iter().any(|p| p == "files/a.txt"), "{name}");
+
+        // Removing the folder's own entry leaves the entries under it, and only that one.
+        format::update(
+            &archive,
+            format_id,
+            &[Change::Remove("renamed".into())],
+            &UpdateOptions::default(),
+            &ctl,
+        )
+        .unwrap_or_else(|e| panic!("{name}: remove folder entry: {e}"));
+        let left = names(&archive);
+        assert!(!left.iter().any(|p| p == "renamed"), "{name}: {left:?}");
+        assert!(left.iter().any(|p| p == "files/a.txt"), "{name}: {left:?}");
+        assert!(
+            left.iter().any(|p| p == "files/sub/b.bin"),
+            "{name}: {left:?}"
+        );
+        format::test(&archive, &OpenOptions::default(), Limits::default(), &ctl).unwrap();
+    }
+}
+
+#[test]
+fn updating_a_folder_with_everything_under_it_moves_or_removes_it_all() {
+    for (format_id, name) in [
+        (FormatId::Zip, "tree.zip"),
+        (FormatId::SevenZip, "tree.7z"),
+        (FormatId::Tar, "tree.tar"),
+    ] {
+        let t = Tree::new();
+        let archive = t.path(name);
+        create(
+            &archive,
+            format_id,
+            &sources(&t.root),
+            CreateOptions::default(),
+        )
+        .unwrap();
+        let ctl = JobCtl::new();
+        let listed = |archive: &Path| format::list(archive, &OpenOptions::default()).unwrap();
+        let before = listed(&archive);
+        assert!(before.entries.len() >= 5, "{name}");
+
+        // One change for each entry under the folder, as a file manager sends when a folder
+        // is renamed.
+        let (from, to) = ("files", "moved");
+        let moves: Vec<Change> = before
+            .entries
+            .iter()
+            .filter_map(|e| {
+                let path = e.path.trim_end_matches('/');
+                if path == from {
+                    Some(Change::Rename {
+                        from: path.into(),
+                        to: to.into(),
+                    })
+                } else {
+                    path.strip_prefix("files/").map(|rest| Change::Rename {
+                        from: path.into(),
+                        to: format!("{to}/{rest}"),
+                    })
+                }
+            })
+            .collect();
+        assert_eq!(moves.len(), before.entries.len(), "{name}");
+        format::update(&archive, format_id, &moves, &UpdateOptions::default(), &ctl)
+            .unwrap_or_else(|e| panic!("{name}: rename folder with contents: {e}"));
+        let moved: Vec<String> = listed(&archive)
+            .entries
+            .iter()
+            .map(|e| e.path.trim_end_matches('/').to_string())
+            .collect();
+        assert!(
+            moved.iter().all(|p| !p.starts_with("files")),
+            "{name}: {moved:?}"
+        );
+        assert!(moved.iter().any(|p| p == "moved"), "{name}: {moved:?}");
+        assert!(
+            moved.iter().any(|p| p == "moved/sub/b.bin"),
+            "{name}: {moved:?}"
+        );
+        assert_eq!(moved.len(), before.entries.len(), "{name}: {moved:?}");
+        format::test(&archive, &OpenOptions::default(), Limits::default(), &ctl).unwrap();
+
+        // The same for removal: nothing under the folder is left behind.
+        let removes: Vec<Change> = listed(&archive)
+            .entries
+            .iter()
+            .map(|e| Change::Remove(e.path.trim_end_matches('/').to_string()))
+            .collect();
+        format::update(
+            &archive,
+            format_id,
+            &removes,
+            &UpdateOptions::default(),
+            &ctl,
+        )
+        .unwrap_or_else(|e| panic!("{name}: remove folder with contents: {e}"));
+        assert!(listed(&archive).entries.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn updating_a_tar_whose_folder_names_end_with_a_slash() {
+    // GNU tar writes folder entries as "src/dir/". The update plan names folders without the
+    // slash, and has to meet them either way.
+    let t = Tree::new();
+    let archive = t.path("slashed.tar");
+    {
+        let file = fs::File::create(&archive).unwrap();
+        let mut builder = tar::Builder::new(file);
+        for name in ["src/", "src/sub/"] {
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(tar::EntryType::Directory);
+            header.set_size(0);
+            header.set_mode(0o755);
+            header.set_mtime(1_700_000_000);
+            builder
+                .append_data(&mut header, name, std::io::empty())
+                .unwrap();
+        }
+        builder
+            .append_path_with_name(t.root.join("files/a.txt"), "src/a.txt")
+            .unwrap();
+        builder
+            .append_path_with_name(t.root.join("files/sub/b.bin"), "src/sub/b.bin")
+            .unwrap();
+        builder.finish().unwrap();
+    }
+    let ctl = JobCtl::new();
+    let listed = |archive: &Path| format::list(archive, &OpenOptions::default()).unwrap();
+    let names = |archive: &Path| -> Vec<String> {
+        listed(archive)
+            .entries
+            .iter()
+            .map(|e| e.path.clone())
+            .collect()
+    };
+    assert!(
+        names(&archive).contains(&"src/".to_string()),
+        "the folder entry is stored with its slash: {:?}",
+        names(&archive)
+    );
+
+    format::update(
+        &archive,
+        FormatId::Tar,
+        &[
+            Change::Rename {
+                from: "src/sub".into(),
+                to: "src/moved".into(),
+            },
+            Change::Rename {
+                from: "src/sub/b.bin".into(),
+                to: "src/moved/b.bin".into(),
+            },
+        ],
+        &UpdateOptions::default(),
+        &ctl,
+    )
+    .unwrap();
+    let after = names(&archive);
+    assert!(after.contains(&"src/moved/".to_string()), "{after:?}");
+    assert!(after.contains(&"src/moved/b.bin".to_string()), "{after:?}");
+    assert!(!after.iter().any(|n| n.starts_with("src/sub")), "{after:?}");
+
+    format::update(
+        &archive,
+        FormatId::Tar,
+        &[
+            Change::Remove("src/moved".into()),
+            Change::Remove("src/moved/b.bin".into()),
+        ],
+        &UpdateOptions::default(),
+        &ctl,
+    )
+    .unwrap();
+    let after = names(&archive);
+    assert!(
+        !after.iter().any(|n| n.starts_with("src/moved")),
+        "{after:?}"
+    );
+    assert!(after.contains(&"src/a.txt".to_string()), "{after:?}");
+    format::test(&archive, &OpenOptions::default(), Limits::default(), &ctl).unwrap();
+}
+
+#[test]
 fn update_zip() {
     update_case(FormatId::Zip, "u.zip");
 }
@@ -623,6 +859,8 @@ fn rar_is_read_only_and_extracts() {
     assert_eq!(info.format, FormatId::Rar);
     assert_eq!(info.entries.len(), 1);
     assert_eq!(info.entries[0].path, "helloworld.txt");
+    assert!(info.entries[0].mtime.is_some(), "rar entry time");
+    assert!(info.entries[0].mtime_zone_known, "RAR 5 time is UTC");
 
     let t = Tree::new();
     let out = t.path("rar-out");
@@ -838,6 +1076,13 @@ fn iso_image_lists_tests_and_extracts() {
     assert_eq!(info.format, FormatId::Iso);
     assert!(info.entries.len() >= 200, "{} entries", info.entries.len());
     assert!(info.entries.iter().any(|e| e.path == "A/B/C/1"));
+    let iso_entry = info
+        .entries
+        .iter()
+        .find(|e| e.path == "A/B/C/1")
+        .expect("ISO entry");
+    assert!(iso_entry.mtime.is_some(), "iso entry time");
+    assert!(iso_entry.mtime_zone_known, "iso time has a zone");
 
     let ctl = JobCtl::new();
     let report = format::test(&fixture, &OpenOptions::default(), Limits::default(), &ctl).unwrap();
@@ -910,6 +1155,10 @@ fn cab_lists_tests_and_extracts() {
     assert_eq!(info.format, FormatId::Cab);
     assert!(info.entries.iter().any(|e| e.path == "one.txt"));
     assert!(info.entries.iter().any(|e| e.path == "sub/two.bin"));
+    for entry in &info.entries {
+        assert!(entry.mtime.is_some(), "cab entry time");
+        assert!(!entry.mtime_zone_known, "cab time is a local wall clock");
+    }
 
     let ctl = JobCtl::new();
     let test = format::test(&cab_path, &OpenOptions::default(), Limits::default(), &ctl).unwrap();
@@ -1094,6 +1343,220 @@ fn sevenz_dictionary_solid_and_threads_take_effect() {
     let reader =
         sevenz_rust2::ArchiveReader::open(&separate, sevenz_rust2::Password::empty()).unwrap();
     assert_eq!(reader.archive().blocks.len(), 3);
+}
+
+fn fixed_time(secs: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(secs)
+}
+
+fn set_mtime(path: &Path, time: SystemTime) {
+    let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.set_modified(time).unwrap();
+}
+
+fn entry_seconds(entry: &airpack_core::Entry) -> i64 {
+    let mtime = entry.mtime.expect("entry has a modification time");
+    time::unix_seconds(mtime).expect("modification time is after the epoch")
+}
+
+#[test]
+fn created_archives_report_source_mtime() {
+    const SOURCE_SECS: u64 = 1_709_164_800; // 2024-02-29 00:00:00 UTC
+    let t = Tree::new();
+    let root = t.path("mtime");
+    fs::create_dir_all(&root).unwrap();
+    let file = root.join("fixed.txt");
+    fs::write(&file, b"time\n").unwrap();
+    set_mtime(&file, fixed_time(SOURCE_SECS));
+    let source = Source {
+        path: file,
+        name: "fixed.txt".into(),
+        kind: EntryKind::File,
+    };
+
+    for (format_id, name, tolerance) in [
+        (FormatId::SevenZip, "time.7z", 0i64),
+        (FormatId::Tar, "time.tar", 1),
+        (FormatId::Zip, "time.zip", 2),
+    ] {
+        let archive = root.join(name);
+        create(
+            &archive,
+            format_id,
+            std::slice::from_ref(&source),
+            CreateOptions {
+                level: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let info = format::list(&archive, &OpenOptions::default()).unwrap();
+        let entry = info
+            .entries
+            .iter()
+            .find(|e| e.path == "fixed.txt")
+            .expect("entry listed");
+        assert!(entry.mtime_zone_known, "{name}: zone must be known");
+        let diff = (entry_seconds(entry) - SOURCE_SECS as i64).abs();
+        assert!(diff <= tolerance, "{name}: time differs by {diff}s");
+        assert_eq!(
+            time::civil(entry.mtime.unwrap(), entry.mtime_zone_known),
+            Some(Civil::local(SOURCE_SECS as i64)),
+            "{name}: civil time"
+        );
+    }
+
+    // The DOS field carries the source's local wall clock, which is what Windows displays.
+    let zip_file = fs::File::open(root.join("time.zip")).unwrap();
+    let mut zip = zip::ZipArchive::new(zip_file).unwrap();
+    let raw = zip.by_index_raw(0).unwrap();
+    let dos = raw.last_modified().expect("DOS timestamp");
+    let dos = Civil {
+        year: i32::from(dos.year()),
+        month: u32::from(dos.month()),
+        day: u32::from(dos.day()),
+        hour: u32::from(dos.hour()),
+        minute: u32::from(dos.minute()),
+        second: u32::from(dos.second()),
+    };
+    let local = Civil::local(SOURCE_SECS as i64);
+    let expected = Civil {
+        second: local.second - local.second % 2,
+        ..local
+    };
+    assert_eq!(dos, expected, "zip DOS field must be the local wall clock");
+}
+
+#[test]
+fn update_keeps_old_entry_mtime_and_sets_new_entry_mtime() {
+    const FIRST_SECS: u64 = 1_709_164_800;
+    const SECOND_SECS: u64 = 1_600_000_000;
+    for (format_id, suffix, tolerance) in [
+        (FormatId::SevenZip, ".7z", 0i64),
+        (FormatId::Tar, ".tar", 1),
+        (FormatId::Zip, ".zip", 2),
+    ] {
+        let t = Tree::new();
+        let first_path = t.path("first.txt");
+        fs::write(&first_path, b"first\n").unwrap();
+        set_mtime(&first_path, fixed_time(FIRST_SECS));
+        let second_path = t.path("second.txt");
+        fs::write(&second_path, b"second\n").unwrap();
+        set_mtime(&second_path, fixed_time(SECOND_SECS));
+        let archive = t.path(&format!("updated{suffix}"));
+        create(
+            &archive,
+            format_id,
+            &[Source {
+                path: first_path,
+                name: "first.txt".into(),
+                kind: EntryKind::File,
+            }],
+            CreateOptions {
+                level: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let before = format::list(&archive, &OpenOptions::default()).unwrap();
+        let before_first = before
+            .entries
+            .iter()
+            .find(|e| e.path == "first.txt")
+            .expect("first entry before update");
+        assert!(
+            (entry_seconds(before_first) - FIRST_SECS as i64).abs() <= tolerance,
+            "{format_id:?}: initial time"
+        );
+
+        format::update(
+            &archive,
+            format_id,
+            &[Change::Add(Source {
+                path: second_path,
+                name: "second.txt".into(),
+                kind: EntryKind::File,
+            })],
+            &UpdateOptions::default(),
+            &JobCtl::new(),
+        )
+        .unwrap();
+
+        let info = format::list(&archive, &OpenOptions::default()).unwrap();
+        let first = info
+            .entries
+            .iter()
+            .find(|e| e.path == "first.txt")
+            .expect("first entry after update");
+        let second = info
+            .entries
+            .iter()
+            .find(|e| e.path == "second.txt")
+            .expect("second entry after update");
+        assert_eq!(
+            entry_seconds(first),
+            entry_seconds(before_first),
+            "{format_id:?}: untouched entry changed time"
+        );
+        assert!(first.mtime_zone_known, "{format_id:?}: first zone");
+        assert!(
+            (entry_seconds(second) - SECOND_SECS as i64).abs() <= tolerance,
+            "{format_id:?}: second entry time"
+        );
+        assert!(second.mtime_zone_known, "{format_id:?}: second zone");
+    }
+}
+
+#[test]
+fn zip_listing_prefers_ntfs_then_extended_timestamp_then_dos() {
+    let t = Tree::new();
+    let archive = t.path("times.zip");
+    let dos = zip::DateTime::from_date_and_time(2001, 2, 3, 4, 5, 6).unwrap();
+    {
+        let file = fs::File::create(&archive).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        zip.start_file("dos.txt", zip::write::SimpleFileOptions::DEFAULT)
+            .unwrap();
+        zip.write_all(b"x").unwrap();
+        let ext = zip::write::SimpleFileOptions::default()
+            .last_modified_time(dos)
+            .with_extended_timestamp(Some(1_700_000_000), None, None)
+            .unwrap();
+        zip.start_file("ext.txt", ext).unwrap();
+        zip.write_all(b"x").unwrap();
+        let ntfs_time = (1_600_000_000u64 + 11_644_473_600) * 10_000_000;
+        let ntfs = zip::write::SimpleFileOptions::default()
+            .last_modified_time(dos)
+            .with_extended_timestamp(Some(1_700_000_000), None, None)
+            .unwrap()
+            .with_ntfs_times(ntfs_time, 0, 0)
+            .unwrap();
+        zip.start_file("ntfs.txt", ntfs).unwrap();
+        zip.write_all(b"x").unwrap();
+        zip.finish().unwrap();
+    }
+    let info = format::list(&archive, &OpenOptions::default()).unwrap();
+    let dos_entry = info
+        .entries
+        .iter()
+        .find(|e| e.path == "dos.txt")
+        .expect("dos entry");
+    assert!(!dos_entry.mtime_zone_known);
+    assert_eq!(entry_seconds(dos_entry), 315_532_800); // 1980-01-01 00:00:00
+    let ext_entry = info
+        .entries
+        .iter()
+        .find(|e| e.path == "ext.txt")
+        .expect("ext entry");
+    assert!(ext_entry.mtime_zone_known);
+    assert_eq!(entry_seconds(ext_entry), 1_700_000_000);
+    let ntfs_entry = info
+        .entries
+        .iter()
+        .find(|e| e.path == "ntfs.txt")
+        .expect("ntfs entry");
+    assert!(ntfs_entry.mtime_zone_known);
+    assert_eq!(entry_seconds(ntfs_entry), 1_600_000_000);
 }
 
 // ---------------------------------------------------------------------------
@@ -2352,4 +2815,1354 @@ fn format_names_and_capabilities_cover_new_formats() {
     }
     assert_eq!(FormatId::Rpm.suffix(), ".rpm");
     assert_eq!(FormatId::CpioGz.suffix(), ".cpio.gz");
+}
+
+// ---------------------------------------------------------------------------
+// Regression tests for the reviewed engine defects
+// ---------------------------------------------------------------------------
+
+fn system_time_from_secs(secs: i64) -> SystemTime {
+    if secs >= 0 {
+        fixed_time(secs as u64)
+    } else {
+        UNIX_EPOCH
+            .checked_sub(Duration::from_secs(secs.unsigned_abs()))
+            .expect("time is representable")
+    }
+}
+
+fn append_raw_tar<W: Write>(
+    builder: &mut tar::Builder<W>,
+    name: &str,
+    kind: tar::EntryType,
+    data: &[u8],
+) {
+    let mut header = tar::Header::new_gnu();
+    header.set_entry_type(kind);
+    header.set_size(data.len() as u64);
+    header.set_mode(0o755);
+    header.set_mtime(1_700_000_000);
+    let raw = header.as_mut_bytes();
+    raw[..name.len()].copy_from_slice(name.as_bytes());
+    header.set_cksum();
+    builder.append(&header, data).unwrap();
+}
+
+fn set_raw_tar_mtime(header: &mut tar::Header, secs: i64) {
+    let field = header.as_mut_bytes().get_mut(136..148).unwrap();
+    let mut value = i128::from(secs);
+    for slot in field.iter_mut().rev() {
+        *slot = (value & 0xFF) as u8;
+        value >>= 8;
+    }
+    field[0] |= 0x80;
+}
+
+fn iso_record(name: &[u8], extent: u32, size: u32, flags: u8, date: [u8; 7]) -> Vec<u8> {
+    let mut record = Vec::new();
+    record.push(0);
+    record.push(0);
+    record.extend_from_slice(&extent.to_le_bytes());
+    record.extend_from_slice(&extent.to_be_bytes());
+    record.extend_from_slice(&size.to_le_bytes());
+    record.extend_from_slice(&size.to_be_bytes());
+    record.extend_from_slice(&date);
+    record.push(flags);
+    record.push(0);
+    record.push(0);
+    record.extend_from_slice(&1u16.to_le_bytes());
+    record.extend_from_slice(&1u16.to_be_bytes());
+    record.push(name.len() as u8);
+    record.extend_from_slice(name);
+    if record.len() % 2 == 1 {
+        record.push(0);
+    }
+    let length = record.len() as u8;
+    record[0] = length;
+    record
+}
+
+fn minimal_iso(date: [u8; 7]) -> Vec<u8> {
+    let sector = 2048usize;
+    let mut image = vec![0u8; 22 * sector];
+    let pvd_start = 16 * sector;
+    let pvd = &mut image[pvd_start..pvd_start + sector];
+    pvd[0] = 1;
+    pvd[1..6].copy_from_slice(b"CD001");
+    pvd[6] = 1;
+    pvd[128..130].copy_from_slice(&2048u16.to_le_bytes());
+    pvd[130..132].copy_from_slice(&2048u16.to_be_bytes());
+    let root = iso_record(&[0], 20, sector as u32, 2, [124, 1, 1, 0, 0, 0, 0]);
+    pvd[156..156 + root.len()].copy_from_slice(&root);
+    let term_start = 17 * sector;
+    let term = &mut image[term_start..term_start + sector];
+    term[0] = 255;
+    term[1..6].copy_from_slice(b"CD001");
+    term[6] = 1;
+    let dir_start = 20 * sector;
+    let mut pos = dir_start;
+    for record in [
+        iso_record(&[0], 20, sector as u32, 2, [124, 1, 1, 0, 0, 0, 0]),
+        iso_record(&[1], 20, sector as u32, 2, [124, 1, 1, 0, 0, 0, 0]),
+        iso_record(b"A.TXT;1", 21, 3, 0, date),
+    ] {
+        image[pos..pos + record.len()].copy_from_slice(&record);
+        pos += record.len();
+    }
+    let data_start = 21 * sector;
+    image[data_start..data_start + 3].copy_from_slice(b"abc");
+    image
+}
+
+#[test]
+fn tar_root_entry_does_not_break_listing_or_updates() {
+    let t = Tree::new();
+    let archive = t.path("rooted.tar");
+    {
+        let file = fs::File::create(&archive).unwrap();
+        let mut builder = tar::Builder::new(file);
+        append_raw_tar(&mut builder, "./", tar::EntryType::Directory, b"");
+        append_raw_tar(&mut builder, "./a.txt", tar::EntryType::Regular, b"alpha\n");
+        append_raw_tar(&mut builder, "./sub/", tar::EntryType::Directory, b"");
+        append_raw_tar(
+            &mut builder,
+            "./sub/b.txt",
+            tar::EntryType::Regular,
+            b"beta\n",
+        );
+        builder.finish().unwrap();
+    }
+    let ctl = JobCtl::new();
+    let info = format::list(&archive, &OpenOptions::default()).unwrap();
+    assert!(
+        info.entries
+            .iter()
+            .all(|e| !e.path.trim_matches('/').is_empty()),
+        "no entry may have an empty name: {:?}",
+        info.entries.iter().map(|e| &e.path).collect::<Vec<_>>()
+    );
+    assert!(info.entries.iter().any(|e| e.path == "a.txt"));
+    assert!(info.entries.iter().any(|e| e.path == "sub/b.txt"));
+
+    let new_file = t.path("new.txt");
+    fs::write(&new_file, b"gamma\n").unwrap();
+    format::update(
+        &archive,
+        FormatId::Tar,
+        &[
+            Change::Add(Source {
+                path: new_file,
+                name: "new.txt".into(),
+                kind: EntryKind::File,
+            }),
+            Change::Rename {
+                from: "sub".into(),
+                to: "moved".into(),
+            },
+            Change::Rename {
+                from: "sub/b.txt".into(),
+                to: "moved/b.txt".into(),
+            },
+        ],
+        &UpdateOptions::default(),
+        &ctl,
+    )
+    .unwrap();
+    let after = format::list(&archive, &OpenOptions::default()).unwrap();
+    let names: Vec<&str> = after.entries.iter().map(|e| e.path.as_str()).collect();
+    assert!(names.contains(&"a.txt"), "{names:?}");
+    assert!(names.contains(&"moved/b.txt"), "{names:?}");
+    assert!(names.contains(&"new.txt"), "{names:?}");
+    assert!(!names.iter().any(|n| n.starts_with("sub")), "{names:?}");
+    format::test(&archive, &OpenOptions::default(), Limits::default(), &ctl).unwrap();
+}
+
+#[test]
+fn renaming_a_folder_without_its_own_entry_ignores_the_missing_source() {
+    let t = Tree::new();
+    let archive = t.path("nofolder.zip");
+    create(
+        &archive,
+        FormatId::Zip,
+        &[Source {
+            path: t.path("files/a.txt"),
+            name: "a/b.txt".into(),
+            kind: EntryKind::File,
+        }],
+        CreateOptions::default(),
+    )
+    .unwrap();
+    let ctl = JobCtl::new();
+    let report = format::update(
+        &archive,
+        FormatId::Zip,
+        &[
+            Change::Rename {
+                from: "a".into(),
+                to: "c".into(),
+            },
+            Change::Rename {
+                from: "a/b.txt".into(),
+                to: "c/b.txt".into(),
+            },
+        ],
+        &UpdateOptions::default(),
+        &ctl,
+    )
+    .unwrap();
+    assert_eq!(report.renamed, 1, "{report:?}");
+    assert_eq!(report.added, 0, "{report:?}");
+    assert_eq!(report.removed, 0, "{report:?}");
+    assert_eq!(report.replaced, 0, "{report:?}");
+    assert_eq!(report.entries, 1, "{report:?}");
+    let info = format::list(&archive, &OpenOptions::default()).unwrap();
+    assert_eq!(info.entries.len(), 1);
+    assert_eq!(info.entries[0].path, "c/b.txt");
+
+    let report = format::update(
+        &archive,
+        FormatId::Zip,
+        &[Change::Rename {
+            from: "ghost".into(),
+            to: "x".into(),
+        }],
+        &UpdateOptions::default(),
+        &ctl,
+    )
+    .unwrap();
+    assert_eq!(report.renamed, 0, "{report:?}");
+    assert_eq!(report.entries, 1, "{report:?}");
+    format::test(&archive, &OpenOptions::default(), Limits::default(), &ctl).unwrap();
+}
+
+#[test]
+fn sevenz_update_matches_directory_names_with_trailing_slashes() {
+    let t = Tree::new();
+    let archive = t.path("slashed.7z");
+    {
+        let mut writer = sevenz_rust2::ArchiveWriter::create(&archive).unwrap();
+        writer.set_encrypt_header(false);
+        writer
+            .push_archive_entry(
+                sevenz_rust2::ArchiveEntry::new_directory("dir/"),
+                None::<fs::File>,
+            )
+            .unwrap();
+        let file = fs::File::open(t.path("files/a.txt")).unwrap();
+        writer
+            .push_archive_entry(
+                sevenz_rust2::ArchiveEntry::new_file("dir/a.txt"),
+                Some(file),
+            )
+            .unwrap();
+        writer.finish().unwrap();
+    }
+    let ctl = JobCtl::new();
+    let before = format::list(&archive, &OpenOptions::default()).unwrap();
+    assert!(
+        before
+            .entries
+            .iter()
+            .any(|e| e.path == "dir/" && e.kind == EntryKind::Directory),
+        "{:?}",
+        before.entries.iter().map(|e| &e.path).collect::<Vec<_>>()
+    );
+
+    format::update(
+        &archive,
+        FormatId::SevenZip,
+        &[Change::Rename {
+            from: "dir".into(),
+            to: "moved".into(),
+        }],
+        &UpdateOptions::default(),
+        &ctl,
+    )
+    .unwrap();
+    let after = format::list(&archive, &OpenOptions::default()).unwrap();
+    assert!(
+        after
+            .entries
+            .iter()
+            .any(|e| e.path == "moved" && e.kind == EntryKind::Directory),
+        "{:?}",
+        after.entries.iter().map(|e| &e.path).collect::<Vec<_>>()
+    );
+    assert!(
+        !after
+            .entries
+            .iter()
+            .any(|e| e.path.trim_end_matches('/') == "dir" && e.kind == EntryKind::Directory)
+    );
+    assert!(after.entries.iter().any(|e| e.path == "dir/a.txt"));
+
+    format::update(
+        &archive,
+        FormatId::SevenZip,
+        &[Change::Remove("moved".into())],
+        &UpdateOptions::default(),
+        &ctl,
+    )
+    .unwrap();
+    let after = format::list(&archive, &OpenOptions::default()).unwrap();
+    assert!(!after.entries.iter().any(|e| e.path == "moved"));
+    assert!(after.entries.iter().any(|e| e.path == "dir/a.txt"));
+    format::test(&archive, &OpenOptions::default(), Limits::default(), &ctl).unwrap();
+}
+
+#[test]
+fn sevenz_update_preserves_encrypted_header_and_content() {
+    let t = Tree::new();
+    let archive = t.path("mhe.7z");
+    create(
+        &archive,
+        FormatId::SevenZip,
+        &sources(&t.root),
+        CreateOptions {
+            password: Some("secret".into()),
+            encrypt_names: true,
+            level: Some(1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let new_file = t.path("new.txt");
+    fs::write(&new_file, b"gamma\n").unwrap();
+    let ctl = JobCtl::new();
+    format::update(
+        &archive,
+        FormatId::SevenZip,
+        &[Change::Add(Source {
+            path: new_file,
+            name: "new.txt".into(),
+            kind: EntryKind::File,
+        })],
+        &UpdateOptions {
+            password: Some("secret".into()),
+            level: Some(1),
+            ..Default::default()
+        },
+        &ctl,
+    )
+    .unwrap();
+
+    let err = format::list(&archive, &OpenOptions::default()).unwrap_err();
+    assert!(matches!(err, Error::PasswordRequired), "{err}");
+    let info = format::list(
+        &archive,
+        &OpenOptions {
+            password: Some("secret".into()),
+        },
+    )
+    .unwrap();
+    assert!(info.entries.iter().any(|e| e.path == "new.txt"));
+    assert!(info.entries.iter().any(|e| e.path == "files/a.txt"));
+    let out = t.path("out");
+    format::extract(
+        &archive,
+        &out,
+        &ExtractOptions {
+            password: Some("secret".into()),
+            overwrite: Overwrite::Replace,
+            ..Default::default()
+        },
+        &ctl,
+    )
+    .unwrap();
+    assert_eq!(fs::read(out.join("new.txt")).unwrap(), b"gamma\n");
+}
+
+#[test]
+fn sevenz_update_keeps_directory_only_encrypted_archive_encrypted() {
+    let t = Tree::new();
+    let archive = t.path("empty-enc.7z");
+    let empty_file = t.path("empty.txt");
+    fs::write(&empty_file, b"").unwrap();
+    create(
+        &archive,
+        FormatId::SevenZip,
+        &[
+            Source {
+                path: t.path("files/empty_dir"),
+                name: "empty_dir".into(),
+                kind: EntryKind::Directory,
+            },
+            Source {
+                path: empty_file,
+                name: "empty.txt".into(),
+                kind: EntryKind::File,
+            },
+        ],
+        CreateOptions {
+            password: Some("secret".into()),
+            encrypt_names: true,
+            level: Some(1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let err = format::list(&archive, &OpenOptions::default()).unwrap_err();
+    assert!(matches!(err, Error::PasswordRequired), "{err}");
+
+    let new_file = t.path("new.txt");
+    fs::write(&new_file, b"gamma\n").unwrap();
+    let ctl = JobCtl::new();
+    format::update(
+        &archive,
+        FormatId::SevenZip,
+        &[Change::Add(Source {
+            path: new_file,
+            name: "new.txt".into(),
+            kind: EntryKind::File,
+        })],
+        &UpdateOptions {
+            password: Some("secret".into()),
+            level: Some(1),
+            ..Default::default()
+        },
+        &ctl,
+    )
+    .unwrap();
+    let err = format::list(&archive, &OpenOptions::default()).unwrap_err();
+    assert!(matches!(err, Error::PasswordRequired), "{err}");
+    let info = format::list(
+        &archive,
+        &OpenOptions {
+            password: Some("secret".into()),
+        },
+    )
+    .unwrap();
+    assert!(info.entries.iter().any(|e| e.path == "new.txt"));
+    assert!(info.entries.iter().any(|e| e.path == "empty_dir"));
+    assert!(info.entries.iter().any(|e| e.path == "empty.txt"));
+    let out = t.path("out");
+    format::extract(
+        &archive,
+        &out,
+        &ExtractOptions {
+            password: Some("secret".into()),
+            overwrite: Overwrite::Replace,
+            ..Default::default()
+        },
+        &ctl,
+    )
+    .unwrap();
+    assert_eq!(fs::read(out.join("new.txt")).unwrap(), b"gamma\n");
+
+    let reader =
+        sevenz_rust2::ArchiveReader::open(&archive, sevenz_rust2::Password::from("secret"))
+            .unwrap();
+    assert!(
+        reader.archive().blocks.iter().any(|b| b
+            .coders
+            .iter()
+            .any(|c| c.encoder_method_id() == [0x06, 0xF1, 0x07, 0x01])),
+        "the updated content must still be encrypted"
+    );
+}
+
+#[test]
+fn selected_empty_folder_is_created_with_either_slash_spelling() {
+    let t = Tree::new();
+    let ctl = JobCtl::new();
+    let mut selected = BTreeSet::new();
+    selected.insert("empty".to_string());
+
+    let zip_path = t.path("empty.zip");
+    create(
+        &zip_path,
+        FormatId::Zip,
+        &[Source {
+            path: t.path("files/empty_dir"),
+            name: "empty".into(),
+            kind: EntryKind::Directory,
+        }],
+        CreateOptions::default(),
+    )
+    .unwrap();
+    let zip_out = t.path("zip-out");
+    let report = format::extract(
+        &zip_path,
+        &zip_out,
+        &ExtractOptions {
+            selection: Selection::Paths(selected.clone()),
+            ..Default::default()
+        },
+        &ctl,
+    )
+    .unwrap();
+    assert_eq!(report.dirs, 1);
+    assert!(zip_out.join("empty").is_dir());
+
+    let tar_path = t.path("empty.tar");
+    {
+        let file = fs::File::create(&tar_path).unwrap();
+        let mut builder = tar::Builder::new(file);
+        append_raw_tar(&mut builder, "empty/", tar::EntryType::Directory, b"");
+        builder.finish().unwrap();
+    }
+    let tar_out = t.path("tar-out");
+    let report = format::extract(
+        &tar_path,
+        &tar_out,
+        &ExtractOptions {
+            selection: Selection::Paths(selected),
+            ..Default::default()
+        },
+        &ctl,
+    )
+    .unwrap();
+    assert_eq!(report.dirs, 1);
+    assert!(tar_out.join("empty").is_dir());
+}
+
+#[test]
+fn pre_epoch_mtime_survives_tar_and_zip() {
+    let t = Tree::new();
+    let source_path = t.path("old.txt");
+    fs::write(&source_path, b"old\n").unwrap();
+    let secs: i64 = -86_400;
+    set_mtime(&source_path, system_time_from_secs(secs));
+    let source = Source {
+        path: source_path,
+        name: "old.txt".into(),
+        kind: EntryKind::File,
+    };
+    for (format_id, archive_name) in [(FormatId::Tar, "old.tar"), (FormatId::Zip, "old.zip")] {
+        let archive = t.path(archive_name);
+        create(
+            &archive,
+            format_id,
+            std::slice::from_ref(&source),
+            CreateOptions {
+                level: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let info = format::list(&archive, &OpenOptions::default()).unwrap();
+        let entry = info
+            .entries
+            .iter()
+            .find(|e| e.path == "old.txt")
+            .expect("entry listed");
+        assert!(entry.mtime_zone_known, "{archive_name}: zone known");
+        assert_eq!(entry_seconds(entry), secs, "{archive_name}: seconds");
+        assert_eq!(
+            time::civil(entry.mtime.unwrap(), false),
+            Some(Civil::from_unix(secs)),
+            "{archive_name}: civil"
+        );
+    }
+}
+
+#[test]
+fn zip_listing_reads_signed_extended_timestamp_and_ignores_zero_ntfs() {
+    let t = Tree::new();
+    let archive = t.path("times.zip");
+    let dos = zip::DateTime::from_date_and_time(2001, 2, 3, 4, 5, 6).unwrap();
+    let negative = u32::from_ne_bytes((-86_400i32).to_ne_bytes());
+    {
+        let file = fs::File::create(&archive).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default()
+            .last_modified_time(dos)
+            .with_extended_timestamp(Some(negative), None, None)
+            .unwrap();
+        zip.start_file("neg.txt", opts).unwrap();
+        zip.write_all(b"x").unwrap();
+        let opts = zip::write::SimpleFileOptions::default()
+            .last_modified_time(dos)
+            .with_extended_timestamp(Some(1_700_000_000), None, None)
+            .unwrap()
+            .with_ntfs_times(0, 0, 0)
+            .unwrap();
+        zip.start_file("ntfs0.txt", opts).unwrap();
+        zip.write_all(b"x").unwrap();
+        let opts = zip::write::SimpleFileOptions::default()
+            .last_modified_time(dos)
+            .with_ntfs_times(0, 0, 0)
+            .unwrap();
+        zip.start_file("ntfs0dos.txt", opts).unwrap();
+        zip.write_all(b"x").unwrap();
+        zip.finish().unwrap();
+    }
+    let info = format::list(&archive, &OpenOptions::default()).unwrap();
+    let neg = info.entries.iter().find(|e| e.path == "neg.txt").unwrap();
+    assert!(neg.mtime_zone_known);
+    assert_eq!(entry_seconds(neg), -86_400);
+    let ntfs0 = info.entries.iter().find(|e| e.path == "ntfs0.txt").unwrap();
+    assert!(ntfs0.mtime_zone_known);
+    assert_eq!(entry_seconds(ntfs0), 1_700_000_000);
+    let ntfs0dos = info
+        .entries
+        .iter()
+        .find(|e| e.path == "ntfs0dos.txt")
+        .unwrap();
+    assert!(!ntfs0dos.mtime_zone_known);
+    let expected_dos = Civil {
+        year: 2001,
+        month: 2,
+        day: 3,
+        hour: 4,
+        minute: 5,
+        second: 6,
+    }
+    .to_unix();
+    assert_eq!(entry_seconds(ntfs0dos), expected_dos);
+}
+
+#[test]
+fn iso_fixture_uses_signed_gmt_offset_and_impossible_dates_are_ignored() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test.iso");
+    let info = format::list(&fixture, &OpenOptions::default()).unwrap();
+    let entry = info
+        .entries
+        .iter()
+        .find(|e| e.path == "A/B/C/1")
+        .expect("ISO entry");
+    assert!(entry.mtime_zone_known);
+    assert_eq!(entry_seconds(entry), 1_521_581_040);
+
+    let t = Tree::new();
+    let good = t.path("good.iso");
+    fs::write(&good, minimal_iso([118, 3, 20, 14, 24, 0, 0xE4])).unwrap();
+    let info = format::list(&good, &OpenOptions::default()).unwrap();
+    let entry = info
+        .entries
+        .iter()
+        .find(|e| e.path == "A.TXT")
+        .expect("synthetic ISO entry");
+    assert!(entry.mtime_zone_known);
+    assert_eq!(entry_seconds(entry), 1_521_581_040);
+
+    for (label, date) in [
+        ("month", [118, 13, 20, 14, 24, 0, 0]),
+        ("day", [118, 2, 30, 14, 24, 0, 0]),
+        ("hour", [118, 3, 20, 24, 24, 0, 0]),
+        ("offset", [118, 3, 20, 14, 24, 0, 0x80u8]),
+    ] {
+        let archive = t.path(&format!("bad-{label}.iso"));
+        fs::write(&archive, minimal_iso(date)).unwrap();
+        let info = format::list(&archive, &OpenOptions::default()).unwrap();
+        let entry = info
+            .entries
+            .iter()
+            .find(|e| e.path == "A.TXT")
+            .expect("synthetic ISO entry");
+        assert!(
+            entry.mtime.is_none(),
+            "{label}: impossible date must be ignored"
+        );
+        assert!(!entry.mtime_zone_known, "{label}: no zone without a date");
+    }
+}
+
+#[test]
+fn tar_reads_pax_and_negative_base256_mtime() {
+    let t = Tree::new();
+    let archive = t.path("times.tar");
+    {
+        let file = fs::File::create(&archive).unwrap();
+        let mut builder = tar::Builder::new(file);
+        builder
+            .append_pax_extensions([("mtime", b"1700000000.25".as_slice())])
+            .unwrap();
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_mode(0o644);
+        header.set_size(4);
+        header.set_mtime(123);
+        builder
+            .append_data(&mut header, "pax.txt", b"pax\n".as_slice())
+            .unwrap();
+
+        builder
+            .append_pax_extensions([("mtime", b"-1.25".as_slice())])
+            .unwrap();
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_mode(0o644);
+        header.set_size(4);
+        header.set_mtime(0);
+        builder
+            .append_data(&mut header, "paxneg.txt", b"neg\n".as_slice())
+            .unwrap();
+
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_mode(0o644);
+        header.set_size(4);
+        set_raw_tar_mtime(&mut header, -86_400);
+        builder
+            .append_data(&mut header, "neg.txt", b"old\n".as_slice())
+            .unwrap();
+        builder.finish().unwrap();
+    }
+    let info = format::list(&archive, &OpenOptions::default()).unwrap();
+    let pax = info.entries.iter().find(|e| e.path == "pax.txt").unwrap();
+    assert!(pax.mtime_zone_known);
+    assert_eq!(
+        pax.mtime.unwrap().duration_since(UNIX_EPOCH).unwrap(),
+        Duration::new(1_700_000_000, 250_000_000)
+    );
+    let paxneg = info
+        .entries
+        .iter()
+        .find(|e| e.path == "paxneg.txt")
+        .unwrap();
+    assert!(paxneg.mtime_zone_known);
+    assert_eq!(
+        UNIX_EPOCH.duration_since(paxneg.mtime.unwrap()).unwrap(),
+        Duration::new(1, 250_000_000)
+    );
+    let neg = info.entries.iter().find(|e| e.path == "neg.txt").unwrap();
+    assert!(neg.mtime_zone_known);
+    assert_eq!(entry_seconds(neg), -86_400);
+}
+
+#[test]
+fn tar_update_keeps_pax_records_and_updates_pax_path_on_rename() {
+    let t = Tree::new();
+    let archive = t.path("pax-update.tar");
+    {
+        let file = fs::File::create(&archive).unwrap();
+        let mut builder = tar::Builder::new(file);
+        builder
+            .append_pax_extensions([
+                ("mtime", b"1700000000.25".as_slice()),
+                ("SCHILY.xattr.user.note", b"kept".as_slice()),
+            ])
+            .unwrap();
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_mode(0o644);
+        header.set_size(5);
+        header.set_mtime(123);
+        builder
+            .append_data(&mut header, "old.txt", b"alpha".as_slice())
+            .unwrap();
+
+        builder
+            .append_pax_extensions([("path", b"long/from-pax.txt".as_slice())])
+            .unwrap();
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_mode(0o644);
+        header.set_size(4);
+        header.set_mtime(0);
+        builder
+            .append_data(&mut header, "short.txt", b"pax\n".as_slice())
+            .unwrap();
+        builder.finish().unwrap();
+    }
+    let new_file = t.path("new.txt");
+    fs::write(&new_file, b"gamma\n").unwrap();
+    let ctl = JobCtl::new();
+    format::update(
+        &archive,
+        FormatId::Tar,
+        &[
+            Change::Rename {
+                from: "old.txt".into(),
+                to: "renamed.txt".into(),
+            },
+            Change::Rename {
+                from: "long/from-pax.txt".into(),
+                to: "moved/pax.txt".into(),
+            },
+            Change::Add(Source {
+                path: new_file,
+                name: "new.txt".into(),
+                kind: EntryKind::File,
+            }),
+        ],
+        &UpdateOptions::default(),
+        &ctl,
+    )
+    .unwrap();
+    let info = format::list(&archive, &OpenOptions::default()).unwrap();
+    let names: Vec<&str> = info.entries.iter().map(|e| e.path.as_str()).collect();
+    assert!(names.contains(&"renamed.txt"), "{names:?}");
+    assert!(names.contains(&"moved/pax.txt"), "{names:?}");
+    assert!(names.contains(&"new.txt"), "{names:?}");
+    assert!(!names.contains(&"old.txt"), "{names:?}");
+    assert!(!names.contains(&"long/from-pax.txt"), "{names:?}");
+    let renamed = info
+        .entries
+        .iter()
+        .find(|e| e.path == "renamed.txt")
+        .unwrap();
+    assert_eq!(
+        renamed.mtime.unwrap().duration_since(UNIX_EPOCH).unwrap(),
+        Duration::new(1_700_000_000, 250_000_000)
+    );
+
+    let mut reader = tar::Archive::new(fs::File::open(&archive).unwrap());
+    let mut found_note = false;
+    for entry in reader.entries().unwrap() {
+        let mut entry = entry.unwrap();
+        if entry.path().unwrap() == Path::new("renamed.txt") {
+            let extensions = entry.pax_extensions().unwrap().expect("pax records");
+            for ext in extensions {
+                let ext = ext.unwrap();
+                if ext.key_bytes() == b"SCHILY.xattr.user.note" {
+                    assert_eq!(ext.value_bytes(), b"kept");
+                    found_note = true;
+                }
+            }
+        }
+    }
+    assert!(found_note, "custom PAX record must survive the update");
+}
+
+#[test]
+fn zip_writing_clamps_dos_time_and_keeps_true_time_in_extra_field() {
+    let t = Tree::new();
+    let source_path = t.path("time-source.txt");
+    fs::write(&source_path, b"time\n").unwrap();
+    let cases = [
+        (86_400i64, 1980u16),
+        (
+            Civil {
+                year: 2100,
+                month: 1,
+                day: 1,
+                hour: 0,
+                minute: 0,
+                second: 0,
+            }
+            .to_unix(),
+            2100,
+        ),
+        (
+            Civil {
+                year: 2200,
+                month: 1,
+                day: 2,
+                hour: 3,
+                minute: 4,
+                second: 5,
+            }
+            .to_unix(),
+            2107,
+        ),
+    ];
+    for (index, (secs, expected_dos_year)) in cases.into_iter().enumerate() {
+        set_mtime(&source_path, system_time_from_secs(secs));
+        let archive = t.path(&format!("clamped-{index}.zip"));
+        create(
+            &archive,
+            FormatId::Zip,
+            &[Source {
+                path: source_path.clone(),
+                name: "time.txt".into(),
+                kind: EntryKind::File,
+            }],
+            CreateOptions::default(),
+        )
+        .unwrap();
+        let info = format::list(&archive, &OpenOptions::default()).unwrap();
+        let entry = info.entries.iter().find(|e| e.path == "time.txt").unwrap();
+        assert!(entry.mtime_zone_known, "secs {secs}");
+        assert_eq!(entry_seconds(entry), secs, "secs {secs}");
+        let file = fs::File::open(&archive).unwrap();
+        let mut zip = zip::ZipArchive::new(file).unwrap();
+        let raw = zip.by_index_raw(0).unwrap();
+        let dos = raw.last_modified().expect("DOS time");
+        assert_eq!(
+            dos.year(),
+            expected_dos_year,
+            "secs {secs}: DOS field must be clamped, not now"
+        );
+        if expected_dos_year == 2107 {
+            assert_eq!(dos.month(), 12);
+            assert_eq!(dos.day(), 31);
+        }
+    }
+}
+
+#[test]
+fn zip_update_keeps_invalid_dos_time() {
+    let t = Tree::new();
+    let archive = t.path("invalid-dos.zip");
+    {
+        let file = fs::File::create(&archive).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        zip.start_file("untouched.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"data").unwrap();
+        zip.finish().unwrap();
+    }
+    let (local, central) = {
+        let mut zip = zip::ZipArchive::new(fs::File::open(&archive).unwrap()).unwrap();
+        let entry = zip.by_index_raw(0).unwrap();
+        (
+            entry.header_start() as usize,
+            entry.central_header_start() as usize,
+        )
+    };
+    let mut bytes = fs::read(&archive).unwrap();
+    bytes[local + 10..local + 14].fill(0);
+    bytes[central + 12..central + 16].fill(0);
+    fs::write(&archive, &bytes).unwrap();
+    let before = format::list(&archive, &OpenOptions::default()).unwrap();
+    assert!(before.entries[0].mtime.is_none());
+    assert!(!before.entries[0].mtime_zone_known);
+
+    let new_file = t.path("new.txt");
+    fs::write(&new_file, b"gamma\n").unwrap();
+    let ctl = JobCtl::new();
+    format::update(
+        &archive,
+        FormatId::Zip,
+        &[Change::Add(Source {
+            path: new_file,
+            name: "new.txt".into(),
+            kind: EntryKind::File,
+        })],
+        &UpdateOptions::default(),
+        &ctl,
+    )
+    .unwrap();
+    let info = format::list(&archive, &OpenOptions::default()).unwrap();
+    let untouched = info
+        .entries
+        .iter()
+        .find(|e| e.path == "untouched.txt")
+        .unwrap();
+    assert!(
+        untouched.mtime.is_none(),
+        "invalid DOS time must stay invalid"
+    );
+    assert!(!untouched.mtime_zone_known);
+    assert!(info.entries.iter().any(|e| e.path == "new.txt"));
+    format::test(&archive, &OpenOptions::default(), Limits::default(), &ctl).unwrap();
+}
+
+#[test]
+fn update_plan_rejects_add_that_collides_with_rename_target_after_slash_normalisation() {
+    let t = Tree::new();
+    let archive = t.path("collision.zip");
+    create(
+        &archive,
+        FormatId::Zip,
+        &[Source {
+            path: t.path("files/a.txt"),
+            name: "a.txt".into(),
+            kind: EntryKind::File,
+        }],
+        CreateOptions::default(),
+    )
+    .unwrap();
+    let old = fs::read(&archive).unwrap();
+    let err = format::update(
+        &archive,
+        FormatId::Zip,
+        &[
+            Change::Rename {
+                from: "a.txt".into(),
+                to: "target".into(),
+            },
+            Change::Add(Source {
+                path: t.path("files/empty_dir"),
+                name: "target/".into(),
+                kind: EntryKind::Directory,
+            }),
+        ],
+        &UpdateOptions::default(),
+        &JobCtl::new(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::DuplicateNames), "{err}");
+    assert_eq!(fs::read(&archive).unwrap(), old);
+}
+
+#[test]
+fn zip_update_keeps_untouched_directory_name_spelling() {
+    let t = Tree::new();
+    let archive = t.path("spelling.zip");
+    {
+        let file = fs::File::create(&archive).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.add_directory("dir//", opts).unwrap();
+        zip.add_directory("back\\", opts).unwrap();
+        zip.start_file("keep.txt", opts).unwrap();
+        zip.write_all(b"keep").unwrap();
+        zip.finish().unwrap();
+    }
+    let new_file = t.path("new.txt");
+    fs::write(&new_file, b"gamma\n").unwrap();
+    format::update(
+        &archive,
+        FormatId::Zip,
+        &[Change::Add(Source {
+            path: new_file,
+            name: "new.txt".into(),
+            kind: EntryKind::File,
+        })],
+        &UpdateOptions::default(),
+        &JobCtl::new(),
+    )
+    .unwrap();
+    let zip = zip::ZipArchive::new(fs::File::open(&archive).unwrap()).unwrap();
+    let names: Vec<String> = zip
+        .file_names_raw()
+        .map(|n| String::from_utf8_lossy(n).into_owned())
+        .collect();
+    assert!(names.contains(&"dir//".to_string()), "{names:?}");
+    assert!(names.contains(&"back\\".to_string()), "{names:?}");
+    assert!(names.contains(&"keep.txt".to_string()), "{names:?}");
+    assert!(names.contains(&"new.txt".to_string()), "{names:?}");
+}
+
+#[test]
+fn zip_rejects_file_source_ending_with_slash() {
+    let t = Tree::new();
+    let archive = t.path("bad-name.zip");
+    let err = create(
+        &archive,
+        FormatId::Zip,
+        &[Source {
+            path: t.path("files/a.txt"),
+            name: "bad/".into(),
+            kind: EntryKind::File,
+        }],
+        CreateOptions::default(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::UnsafePath(_)), "{err}");
+    assert!(!archive.exists());
+
+    let good = t.path("good.zip");
+    create(
+        &good,
+        FormatId::Zip,
+        &[Source {
+            path: t.path("files/a.txt"),
+            name: "ok.txt".into(),
+            kind: EntryKind::File,
+        }],
+        CreateOptions::default(),
+    )
+    .unwrap();
+    let old = fs::read(&good).unwrap();
+    let err = format::update(
+        &good,
+        FormatId::Zip,
+        &[Change::Add(Source {
+            path: t.path("files/a.txt"),
+            name: "bad/".into(),
+            kind: EntryKind::File,
+        })],
+        &UpdateOptions::default(),
+        &JobCtl::new(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::UnsafePath(_)), "{err}");
+    assert_eq!(fs::read(&good).unwrap(), old);
+}
+
+#[test]
+fn tar_update_empty_archive_must_stay_detectable() {
+    let t = Tree::new();
+    let archive = t.path("archive.bin");
+    create(
+        &archive,
+        FormatId::Tar,
+        &[Source {
+            path: t.path("files/a.txt"),
+            name: "a.txt".into(),
+            kind: EntryKind::File,
+        }],
+        CreateOptions::default(),
+    )
+    .unwrap();
+    let old = fs::read(&archive).unwrap();
+    let err = format::update(
+        &archive,
+        FormatId::Tar,
+        &[Change::Remove("a.txt".into())],
+        &UpdateOptions::default(),
+        &JobCtl::new(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::VerificationFailed(_)), "{err}");
+    assert_eq!(fs::read(&archive).unwrap(), old);
+    let info = format::list(&archive, &OpenOptions::default()).unwrap();
+    assert!(info.entries.iter().any(|e| e.path == "a.txt"));
+}
+
+#[test]
+fn sevenz_update_uses_private_temp_directory() {
+    let t = Tree::new();
+    let archive = t.path("solid.7z");
+    create(
+        &archive,
+        FormatId::SevenZip,
+        &[
+            Source {
+                path: t.path("files/a.txt"),
+                name: "a.txt".into(),
+                kind: EntryKind::File,
+            },
+            Source {
+                path: t.path("files/sub/b.bin"),
+                name: "b.bin".into(),
+                kind: EntryKind::File,
+            },
+        ],
+        CreateOptions {
+            level: Some(1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let tmp = airpack_core::atomic::temp_sibling(&archive).unwrap();
+    let sentinel = tmp.with_extension("part1");
+    fs::write(&sentinel, b"sentinel\n").unwrap();
+    format::update(
+        &archive,
+        FormatId::SevenZip,
+        &[Change::Remove("a.txt".into())],
+        &UpdateOptions {
+            level: Some(1),
+            ..Default::default()
+        },
+        &JobCtl::new(),
+    )
+    .unwrap();
+    assert_eq!(fs::read(&sentinel).unwrap(), b"sentinel\n");
+    let info = format::list(&archive, &OpenOptions::default()).unwrap();
+    assert!(info.entries.iter().any(|e| e.path == "b.bin"));
+    assert!(!info.entries.iter().any(|e| e.path == "a.txt"));
+}
+
+#[test]
+fn sevenz_create_and_update_report_file_progress() {
+    let t = Tree::new();
+    let sources = sources(&t.root);
+    let expected_files = sources.iter().filter(|s| s.kind == EntryKind::File).count() as u64;
+    assert!(expected_files >= 4);
+    for (index, solid_block) in [None, Some(0)].into_iter().enumerate() {
+        let archive = t.path(&format!("progress-{index}.7z"));
+        let ctl = JobCtl::new();
+        format::create(
+            &archive,
+            FormatId::SevenZip,
+            &sources,
+            &CreateOptions {
+                level: Some(1),
+                solid_block,
+                ..Default::default()
+            },
+            &ctl,
+        )
+        .unwrap();
+        assert_eq!(
+            ctl.files_done(),
+            expected_files,
+            "create progress with solid_block {solid_block:?}"
+        );
+    }
+
+    let archive = t.path("progress-update.7z");
+    create(
+        &archive,
+        FormatId::SevenZip,
+        &sources,
+        CreateOptions {
+            level: Some(1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let new_file = t.path("new.txt");
+    fs::write(&new_file, b"gamma\n").unwrap();
+    let ctl = JobCtl::new();
+    format::update(
+        &archive,
+        FormatId::SevenZip,
+        &[
+            Change::Add(Source {
+                path: new_file,
+                name: "new.txt".into(),
+                kind: EntryKind::File,
+            }),
+            Change::Add(Source {
+                path: t.path("files/empty.txt"),
+                name: "added-empty.txt".into(),
+                kind: EntryKind::File,
+            }),
+        ],
+        &UpdateOptions {
+            level: Some(1),
+            ..Default::default()
+        },
+        &ctl,
+    )
+    .unwrap();
+    assert_eq!(ctl.files_done(), 2);
+}
+
+#[test]
+fn sevenz_list_reports_content_encryption_without_password() {
+    let t = Tree::new();
+    let archive = t.path("content-enc.7z");
+    create(
+        &archive,
+        FormatId::SevenZip,
+        &sources(&t.root),
+        CreateOptions {
+            password: Some("secret".into()),
+            level: Some(1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let info = format::list(&archive, &OpenOptions::default()).unwrap();
+    assert!(!info.entries.is_empty());
+    assert!(
+        info.entries.iter().all(|e| e.encrypted),
+        "entries of a content-encrypted archive must report encryption"
+    );
+    let err = format::extract(
+        &archive,
+        &t.path("out-no-pass"),
+        &ExtractOptions::default(),
+        &JobCtl::new(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::PasswordRequired), "{err}");
+}
+
+#[test]
+fn zip_missing_or_wrong_password_errors() {
+    let t = Tree::new();
+    let archive = t.path("pass.zip");
+    create(
+        &archive,
+        FormatId::Zip,
+        &sources(&t.root),
+        CreateOptions {
+            password: Some("secret".into()),
+            level: Some(1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let ctl = JobCtl::new();
+    let err = format::extract(
+        &archive,
+        &t.path("no-pass"),
+        &ExtractOptions::default(),
+        &ctl,
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::PasswordRequired), "{err}");
+    let err = format::extract(
+        &archive,
+        &t.path("wrong-pass"),
+        &ExtractOptions {
+            password: Some("wrong".into()),
+            ..Default::default()
+        },
+        &ctl,
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::WrongPasswordOrCorrupt), "{err}");
+}
+
+#[test]
+fn source_names_with_dot_components_are_rejected() {
+    for bad in [".", "..", "./a", "a/./b", "a/.", "a/../b", "a/./"] {
+        assert!(
+            airpack_core::safety::validate_source(bad).is_err(),
+            "{bad:?} should be rejected"
+        );
+    }
+    let t = Tree::new();
+    let archive = t.path("dots.zip");
+    let err = create(
+        &archive,
+        FormatId::Zip,
+        &[Source {
+            path: t.path("files/a.txt"),
+            name: "a/./b".into(),
+            kind: EntryKind::File,
+        }],
+        CreateOptions::default(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::UnsafePath(_)), "{err}");
+    assert!(!archive.exists());
+
+    create(
+        &archive,
+        FormatId::Zip,
+        &[Source {
+            path: t.path("files/a.txt"),
+            name: "a.txt".into(),
+            kind: EntryKind::File,
+        }],
+        CreateOptions::default(),
+    )
+    .unwrap();
+    let old = fs::read(&archive).unwrap();
+    let err = format::update(
+        &archive,
+        FormatId::Zip,
+        &[Change::Add(Source {
+            path: t.path("files/a.txt"),
+            name: "a/./b".into(),
+            kind: EntryKind::File,
+        })],
+        &UpdateOptions::default(),
+        &JobCtl::new(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::UnsafePath(_)), "{err}");
+    let err = format::update(
+        &archive,
+        FormatId::Zip,
+        &[Change::Rename {
+            from: "a.txt".into(),
+            to: "a/./b".into(),
+        }],
+        &UpdateOptions::default(),
+        &JobCtl::new(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::UnsafePath(_)), "{err}");
+    assert_eq!(fs::read(&archive).unwrap(), old);
+}
+
+#[test]
+fn entries_written_with_a_leading_dot_still_list_and_extract() {
+    // Entry names in the wild are often written with a leading "./" or with a "." inside;
+    // reading them must not treat them as unsafe.
+    let t = Tree::new();
+    let archive = t.path("dots-read.zip");
+    {
+        let file = fs::File::create(&archive).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("./a.txt", options).unwrap();
+        std::io::Write::write_all(&mut zip, b"alpha\n").unwrap();
+        zip.start_file("dir/./b.txt", options).unwrap();
+        std::io::Write::write_all(&mut zip, b"beta\n").unwrap();
+        zip.add_directory("dir/", options).unwrap();
+        zip.finish().unwrap();
+    }
+    let info = format::list(&archive, &OpenOptions::default()).unwrap();
+    assert!(info.entries.iter().any(|e| e.path == "./a.txt"), "{info:?}");
+
+    let out = t.path("dots-out");
+    let report =
+        format::extract(&archive, &out, &ExtractOptions::default(), &JobCtl::new()).unwrap();
+    assert!(report.unsafe_entries.is_empty(), "{report:?}");
+    assert_eq!(report.files, 2, "{report:?}");
+    assert_eq!(fs::read(out.join("a.txt")).unwrap(), b"alpha\n");
+    assert_eq!(fs::read(out.join("dir/b.txt")).unwrap(), b"beta\n");
 }
