@@ -1,10 +1,12 @@
 //! Classic Windows Explorer context-menu commands for AirPack.
 //!
-//! The DLL implements `IExplorerCommand` once per command. `airpack integrate` registers the
-//! classes under the current user's `Software\Classes` as `ExplorerCommandHandler` verbs on
-//! archive file types and directories. These appear under Windows 11's "Show more options"
-//! menu, need no package identity, MSIX or certificate, and can compute labels from the
-//! selected file (for example `解压到 "archive\"`).
+//! The DLL implements `IExplorerCommand`: one parent command per shell item type exposes the
+//! AirPack submenu through `EnumSubCommands`, and one child command handles each action.
+//! `airpack integrate` registers the parent classes under the current user's
+//! `Software\Classes` as `ExplorerCommandHandler` verbs on archive file types and
+//! directories. These appear under Windows 11's "Show more options" menu, need no package
+//! identity, MSIX or certificate, and can compute labels from the selected file (for example
+//! `解压到 "archive\"`).
 //!
 //! Nothing here runs on other platforms.
 
@@ -27,8 +29,6 @@ pub enum CommandKind {
     ExtractHere,
     /// Extract into a folder named after the archive.
     ExtractToNamed,
-    /// Test every entry of the archive.
-    Test,
     /// Add the selected folder to a `.7z` archive.
     Add7z,
     /// Add the selected folder to a `.zip` archive.
@@ -44,14 +44,52 @@ pub enum Scope {
     Directory,
 }
 
-/// Static description of one command. `guid` is both the COM class id and the identity
+/// Title of the submenu that holds every AirPack command.
+pub const MENU_TITLE: &str = "AirPack";
+
+/// Static description of the submenu registered for one [`Scope`].
+#[derive(Clone, Copy, Debug)]
+pub struct MenuSpec {
+    /// Which shell items the submenu is registered on.
+    pub scope: Scope,
+    /// Registry key name under `shell`.
+    pub verb: &'static str,
+    /// COM class id as a `u128` in `GUID::from_u128` order.
+    pub guid: u128,
+    /// Submenu title used as a fallback and in the registry.
+    pub title: &'static str,
+}
+
+/// Every submenu the shell DLL implements.
+pub const MENUS: &[MenuSpec] = &[
+    MenuSpec {
+        scope: Scope::Archive,
+        verb: "AirPack",
+        guid: 0x23273a81_8ecf_4365_9ff1_879d62a8ceb0,
+        title: MENU_TITLE,
+    },
+    MenuSpec {
+        scope: Scope::Directory,
+        verb: "AirPack",
+        guid: 0xa2351a77_cc42_4179_8f84_843cb531a573,
+        title: MENU_TITLE,
+    },
+];
+
+/// Looks up the submenu spec for `scope`.
+pub fn menu(scope: Scope) -> &'static MenuSpec {
+    MENUS
+        .iter()
+        .find(|menu| menu.scope == scope)
+        .expect("every Scope has a menu")
+}
+
+/// Static description of one submenu command. `guid` is both the COM class id and the identity
 /// returned by `IExplorerCommand::GetCanonicalName`.
 #[derive(Clone, Copy, Debug)]
 pub struct CommandSpec {
     /// Which action the command runs.
     pub kind: CommandKind,
-    /// Registry key name under `shell`.
-    pub verb: &'static str,
     /// COM class id as a `u128` in `GUID::from_u128` order.
     pub guid: u128,
     /// Menu title used as a fallback and in the registry; the DLL may compute a dynamic title.
@@ -64,49 +102,36 @@ pub struct CommandSpec {
 pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         kind: CommandKind::Open,
-        verb: "AirPack.10.Open",
         guid: 0xd98085ce_41d0_4321_a8a4_448b759dc2a6,
         title: "用 AirPack 打开",
         scope: Scope::Archive,
     },
     CommandSpec {
         kind: CommandKind::ExtractTo,
-        verb: "AirPack.20.ExtractTo",
         guid: 0xa2ff4b70_63ba_4cf7_81f6_ffe54892c88e,
         title: "解压到...",
         scope: Scope::Archive,
     },
     CommandSpec {
         kind: CommandKind::ExtractHere,
-        verb: "AirPack.30.ExtractHere",
         guid: 0x6150667a_9b39_4784_b74b_c70041a49430,
         title: "解压到当前文件夹",
         scope: Scope::Archive,
     },
     CommandSpec {
         kind: CommandKind::ExtractToNamed,
-        verb: "AirPack.40.ExtractNamed",
         guid: 0x966aed94_6685_4b3c_a571_bb4af4eca184,
         title: "解压到同名文件夹",
         scope: Scope::Archive,
     },
     CommandSpec {
-        kind: CommandKind::Test,
-        verb: "AirPack.50.Test",
-        guid: 0xeb04be15_1ecc_405f_a289_8b88619846d5,
-        title: "测试归档",
-        scope: Scope::Archive,
-    },
-    CommandSpec {
         kind: CommandKind::Add7z,
-        verb: "AirPack.10.Add7z",
         guid: 0x8438c444_7dc1_46d7_a698_e2aad9a536fe,
         title: "添加到 7z 归档",
         scope: Scope::Directory,
     },
     CommandSpec {
         kind: CommandKind::AddZip,
-        verb: "AirPack.20.AddZip",
         guid: 0x5e96449d_981d_4246_ae56_395eecc4135e,
         title: "添加到 zip 归档",
         scope: Scope::Directory,
@@ -183,19 +208,21 @@ pub mod win {
     use std::os::windows::process::CommandExt;
     use std::path::{Path, PathBuf};
     use std::ptr::null_mut;
+    use std::sync::Mutex;
 
-    use windows::Win32::Foundation::{E_INVALIDARG, E_NOTIMPL, E_POINTER, HMODULE};
+    use windows::Win32::Foundation::{E_INVALIDARG, E_NOTIMPL, E_POINTER, HMODULE, S_FALSE, S_OK};
     use windows::Win32::System::Com::{
         CoTaskMemAlloc, CoTaskMemFree, IClassFactory, IClassFactory_Impl,
     };
     use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleExW};
     use windows::Win32::System::Threading::CREATE_NO_WINDOW;
     use windows::Win32::UI::Shell::{
-        ECF_DEFAULT, ECS_ENABLED, ECS_HIDDEN, IExplorerCommand, IShellItemArray, SIGDN_FILESYSPATH,
+        ECF_DEFAULT, ECF_HASSUBCOMMANDS, ECS_ENABLED, ECS_HIDDEN, IEnumExplorerCommand,
+        IEnumExplorerCommand_Impl, IExplorerCommand, IShellItemArray, SIGDN_FILESYSPATH,
     };
     use windows::core::{BOOL, GUID, HRESULT, IUnknown, Interface, PCWSTR, PWSTR, Ref, implement};
 
-    use super::{COMMANDS, CommandKind, archive_stem, is_archive, spec};
+    use super::{COMMANDS, CommandKind, MENUS, Scope, archive_stem, is_archive, menu, spec};
 
     fn dup(text: &str) -> windows::core::Result<PWSTR> {
         let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
@@ -262,18 +289,25 @@ pub mod win {
             .collect()
     }
 
-    fn enabled(kind: CommandKind, array: Ref<IShellItemArray>) -> bool {
-        let paths = paths_of(array);
+    fn enabled(kind: CommandKind, paths: &[PathBuf]) -> bool {
         let archives = paths.iter().filter(|path| is_archive(path)).count();
         match kind {
-            CommandKind::Open | CommandKind::ExtractHere | CommandKind::Test => archives > 0,
+            CommandKind::Open | CommandKind::ExtractHere => archives > 0,
             CommandKind::ExtractTo | CommandKind::ExtractToNamed => {
                 archives == 1 && paths.len() == 1
             }
             CommandKind::Add7z | CommandKind::AddZip => {
-                matches!(paths.as_slice(), [dir] if dir.is_dir())
+                matches!(paths, [dir] if dir.is_dir())
             }
         }
+    }
+
+    fn menu_enabled(scope: Scope, array: Ref<IShellItemArray>) -> bool {
+        let paths = paths_of(array);
+        COMMANDS
+            .iter()
+            .filter(|spec| spec.scope == scope)
+            .any(|spec| enabled(spec.kind, &paths))
     }
 
     fn spawn_cli(cli: &Path, args: &[&std::ffi::OsStr]) {
@@ -326,11 +360,6 @@ pub mod win {
                     );
                 }
             }
-            CommandKind::Test => {
-                for path in &archives {
-                    spawn_cli(&cli, &[std::ffi::OsStr::new("t"), path.as_os_str()]);
-                }
-            }
             CommandKind::Add7z | CommandKind::AddZip => {
                 let suffix = if kind == CommandKind::Add7z {
                     ".7z"
@@ -356,20 +385,37 @@ pub mod win {
         }
     }
 
+    #[derive(Clone, Copy)]
+    enum Role {
+        Menu(Scope),
+        Item(CommandKind),
+    }
+
     #[implement(IExplorerCommand)]
     struct Command {
-        kind: CommandKind,
+        role: Role,
     }
 
     impl Command {
         fn title(&self, items: Ref<IShellItemArray>) -> windows::core::Result<PWSTR> {
-            if self.kind == CommandKind::ExtractToNamed {
-                let archives = archives_of(items);
-                if let [path] = archives.as_slice() {
-                    return dup(&format!("解压到 \"{}\\\"", archive_stem(path)));
+            match self.role {
+                Role::Menu(scope) => dup(menu(scope).title),
+                Role::Item(CommandKind::ExtractToNamed) => {
+                    let archives = archives_of(items);
+                    if let [path] = archives.as_slice() {
+                        return dup(&format!("解压到 \"{}\\\"", archive_stem(path)));
+                    }
+                    dup(spec(CommandKind::ExtractToNamed).title)
                 }
+                Role::Item(kind) => dup(spec(kind).title),
             }
-            dup(spec(self.kind).title)
+        }
+
+        fn canonical_name(&self) -> u128 {
+            match self.role {
+                Role::Menu(scope) => menu(scope).guid,
+                Role::Item(kind) => spec(kind).guid,
+            }
         }
     }
 
@@ -385,10 +431,14 @@ pub mod win {
             Err(E_NOTIMPL.into())
         }
         fn GetCanonicalName(&self) -> windows::core::Result<GUID> {
-            Ok(GUID::from_u128(spec(self.kind).guid))
+            Ok(GUID::from_u128(self.canonical_name()))
         }
         fn GetState(&self, items: Ref<IShellItemArray>, _slow: BOOL) -> windows::core::Result<u32> {
-            Ok(if enabled(self.kind, items) {
+            let enabled = match self.role {
+                Role::Menu(scope) => menu_enabled(scope, items),
+                Role::Item(kind) => enabled(kind, &paths_of(items)),
+            };
+            Ok(if enabled {
                 ECS_ENABLED.0 as u32
             } else {
                 ECS_HIDDEN.0 as u32
@@ -399,22 +449,108 @@ pub mod win {
             items: Ref<IShellItemArray>,
             _ctx: Ref<windows::Win32::System::Com::IBindCtx>,
         ) -> windows::core::Result<()> {
-            run(self.kind, items);
+            if let Role::Item(kind) = self.role {
+                run(kind, items);
+            }
             Ok(())
         }
         fn GetFlags(&self) -> windows::core::Result<u32> {
-            Ok(ECF_DEFAULT.0 as u32)
+            Ok(match self.role {
+                Role::Menu(_) => (ECF_DEFAULT.0 | ECF_HASSUBCOMMANDS.0) as u32,
+                Role::Item(_) => ECF_DEFAULT.0 as u32,
+            })
         }
-        fn EnumSubCommands(
+        fn EnumSubCommands(&self) -> windows::core::Result<IEnumExplorerCommand> {
+            match self.role {
+                Role::Menu(scope) => {
+                    let kinds = COMMANDS
+                        .iter()
+                        .filter(|spec| spec.scope == scope)
+                        .map(|spec| spec.kind)
+                        .collect();
+                    Ok(SubCommands {
+                        kinds,
+                        index: Mutex::new(0),
+                    }
+                    .into())
+                }
+                Role::Item(_) => Err(E_NOTIMPL.into()),
+            }
+        }
+    }
+
+    #[implement(IEnumExplorerCommand)]
+    struct SubCommands {
+        kinds: Vec<CommandKind>,
+        index: Mutex<usize>,
+    }
+
+    #[allow(non_snake_case)]
+    impl IEnumExplorerCommand_Impl for SubCommands_Impl {
+        fn Next(
             &self,
-        ) -> windows::core::Result<windows::Win32::UI::Shell::IEnumExplorerCommand> {
-            Err(E_NOTIMPL.into())
+            celt: u32,
+            puicommand: *mut Option<IExplorerCommand>,
+            pceltfetched: *mut u32,
+        ) -> HRESULT {
+            let mut index = self
+                .index
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut fetched = 0;
+            if !puicommand.is_null() {
+                while fetched < celt {
+                    let Some(&kind) = self.kinds.get(*index) else {
+                        break;
+                    };
+                    let command: IExplorerCommand = Command {
+                        role: Role::Item(kind),
+                    }
+                    .into();
+                    unsafe { puicommand.add(fetched as usize).write(Some(command)) };
+                    *index += 1;
+                    fetched += 1;
+                }
+            }
+            if !pceltfetched.is_null() {
+                unsafe { *pceltfetched = fetched };
+            }
+            if fetched == celt { S_OK } else { S_FALSE }
+        }
+
+        fn Skip(&self, celt: u32) -> windows::core::Result<()> {
+            let mut index = self
+                .index
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *index = (*index).saturating_add(celt as usize).min(self.kinds.len());
+            Ok(())
+        }
+
+        fn Reset(&self) -> windows::core::Result<()> {
+            *self
+                .index
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = 0;
+            Ok(())
+        }
+
+        fn Clone(&self) -> windows::core::Result<IEnumExplorerCommand> {
+            let index = *self
+                .index
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            Ok(SubCommands {
+                kinds: self.kinds.clone(),
+                index: Mutex::new(index),
+            }
+            .into())
         }
     }
 
     #[implement(IClassFactory)]
     struct Factory {
-        kind: CommandKind,
+        role: Role,
     }
 
     #[allow(non_snake_case)]
@@ -431,7 +567,7 @@ pub mod win {
             if riid.is_null() || object.is_null() {
                 return Err(E_INVALIDARG.into());
             }
-            let command: IExplorerCommand = Command { kind: self.kind }.into();
+            let command: IExplorerCommand = Command { role: self.role }.into();
             unsafe { command.query(riid, object) }.ok()
         }
 
@@ -458,13 +594,20 @@ pub mod win {
         if clsid.is_null() || riid.is_null() {
             return E_INVALIDARG;
         }
-        let Some(spec) = COMMANDS
+        let role = MENUS
             .iter()
-            .find(|spec| unsafe { *clsid } == GUID::from_u128(spec.guid))
-        else {
+            .find(|menu| unsafe { *clsid } == GUID::from_u128(menu.guid))
+            .map(|menu| Role::Menu(menu.scope))
+            .or_else(|| {
+                COMMANDS
+                    .iter()
+                    .find(|spec| unsafe { *clsid } == GUID::from_u128(spec.guid))
+                    .map(|spec| Role::Item(spec.kind))
+            });
+        let Some(role) = role else {
             return HRESULT(0x8004_0111u32 as i32); // CLASS_E_CLASSNOTAVAILABLE
         };
-        let factory: IClassFactory = Factory { kind: spec.kind }.into();
+        let factory: IClassFactory = Factory { role }.into();
         unsafe { factory.query(riid, object) }
     }
 
@@ -472,6 +615,127 @@ pub mod win {
     #[unsafe(no_mangle)]
     pub extern "system" fn DllCanUnloadNow() -> HRESULT {
         HRESULT(1) // S_FALSE
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn text(value: PWSTR) -> String {
+            let text = String::from_utf16_lossy(unsafe { value.as_wide() });
+            unsafe { CoTaskMemFree(Some(value.0 as *const c_void)) };
+            text
+        }
+
+        fn title(command: &IExplorerCommand) -> String {
+            text(unsafe { command.GetTitle(None) }.unwrap())
+        }
+
+        fn children(command: &IExplorerCommand) -> Vec<IExplorerCommand> {
+            let flags = unsafe { command.GetFlags() }.unwrap();
+            assert_eq!(
+                flags & ECF_HASSUBCOMMANDS.0 as u32,
+                ECF_HASSUBCOMMANDS.0 as u32
+            );
+            let enumerator = unsafe { command.EnumSubCommands() }.unwrap();
+            let mut out = Vec::new();
+            loop {
+                let mut batch = [None, None, None];
+                let mut fetched = 0;
+                let hr = unsafe { enumerator.Next(&mut batch, Some(&mut fetched)) };
+                assert!(hr == S_OK || hr == S_FALSE);
+                for item in batch.into_iter().take(fetched as usize) {
+                    out.push(item.expect("fetched command"));
+                }
+                if fetched < 3 {
+                    break;
+                }
+            }
+            out
+        }
+
+        #[test]
+        fn archive_menu_lists_subcommands() {
+            let command: IExplorerCommand = Command {
+                role: Role::Menu(Scope::Archive),
+            }
+            .into();
+            assert_eq!(title(&command), crate::MENU_TITLE);
+            assert_eq!(
+                unsafe { command.GetCanonicalName() }.unwrap(),
+                GUID::from_u128(menu(Scope::Archive).guid)
+            );
+            let items = children(&command);
+            let titles: Vec<String> = items.iter().map(title).collect();
+            assert_eq!(
+                titles,
+                [
+                    "用 AirPack 打开",
+                    "解压到...",
+                    "解压到当前文件夹",
+                    "解压到同名文件夹",
+                ]
+            );
+            let names: Vec<GUID> = items
+                .iter()
+                .map(|item| unsafe { item.GetCanonicalName() }.unwrap())
+                .collect();
+            assert_eq!(
+                names,
+                [
+                    GUID::from_u128(spec(CommandKind::Open).guid),
+                    GUID::from_u128(spec(CommandKind::ExtractTo).guid),
+                    GUID::from_u128(spec(CommandKind::ExtractHere).guid),
+                    GUID::from_u128(spec(CommandKind::ExtractToNamed).guid),
+                ]
+            );
+            for item in &items {
+                assert_eq!(unsafe { item.GetFlags() }.unwrap(), ECF_DEFAULT.0 as u32);
+                assert!(unsafe { item.EnumSubCommands() }.is_err());
+            }
+        }
+
+        #[test]
+        fn directory_menu_lists_add_commands() {
+            let command: IExplorerCommand = Command {
+                role: Role::Menu(Scope::Directory),
+            }
+            .into();
+            assert_eq!(title(&command), crate::MENU_TITLE);
+            let items = children(&command);
+            let titles: Vec<String> = items.iter().map(title).collect();
+            assert_eq!(titles, ["添加到 7z 归档", "添加到 zip 归档"]);
+        }
+
+        #[test]
+        fn enumerator_can_skip_copy_and_reset() {
+            let command: IExplorerCommand = Command {
+                role: Role::Menu(Scope::Archive),
+            }
+            .into();
+            let enumerator = unsafe { command.EnumSubCommands() }.unwrap();
+            let mut first = [None];
+            assert_eq!(unsafe { enumerator.Next(&mut first, None) }, S_OK);
+            unsafe { enumerator.Skip(1) }.unwrap();
+            let copy = unsafe { enumerator.Clone() }.unwrap();
+            let mut third = [None];
+            assert_eq!(unsafe { copy.Next(&mut third, None) }, S_OK);
+            unsafe { enumerator.Reset() }.unwrap();
+            let mut again = [None];
+            assert_eq!(unsafe { enumerator.Next(&mut again, None) }, S_OK);
+            assert_eq!(
+                unsafe { third[0].as_ref().unwrap().GetTitle(None) }
+                    .map(text)
+                    .unwrap(),
+                "解压到当前文件夹"
+            );
+            assert_eq!(
+                unsafe { again[0].as_ref().unwrap().GetTitle(None) }
+                    .map(text)
+                    .unwrap(),
+                "用 AirPack 打开"
+            );
+        }
     }
 }
 
@@ -508,13 +772,25 @@ mod tests {
 
     #[test]
     fn class_ids_are_unique_and_braced() {
-        let mut ids: Vec<String> = COMMANDS.iter().map(|spec| clsid_text(spec.guid)).collect();
+        let mut ids: Vec<String> = MENUS
+            .iter()
+            .map(|menu| clsid_text(menu.guid))
+            .chain(COMMANDS.iter().map(|spec| clsid_text(spec.guid)))
+            .collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), COMMANDS.len());
+        assert_eq!(ids.len(), MENUS.len() + COMMANDS.len());
         assert!(
             ids.iter()
                 .all(|id| id.starts_with('{') && id.ends_with('}'))
         );
+    }
+
+    #[test]
+    fn menus_cover_every_scope_with_commands() {
+        for scope in [Scope::Archive, Scope::Directory] {
+            assert!(COMMANDS.iter().any(|spec| spec.scope == scope));
+            assert_eq!(menu(scope).scope, scope);
+        }
     }
 }

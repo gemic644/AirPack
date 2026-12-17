@@ -1037,16 +1037,16 @@ fn choose_folder(title: &str, initial: &Path) -> Option<PathBuf> {
 #[cfg(windows)]
 mod shell {
     //! Per-user classic Explorer context-menu commands. `airpack integrate` registers the
-    //! `IExplorerCommand` classes in `airpack_shell.dll` under HKCU with
-    //! `ExplorerCommandHandler` values on each archive extension and on folders; Windows 11
-    //! shows them under "Show more options". No package identity, MSIX or certificate is used.
+    //! `IExplorerCommand` classes in `airpack_shell.dll` under HKCU and attaches one "AirPack"
+    //! submenu verb per archive extension and to folders; Windows 11 shows it under "Show more
+    //! options". No package identity, MSIX or certificate is used.
 
     use std::io;
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
     use std::ptr::null_mut;
 
-    use airpack_shell::{ARCHIVE_EXTENSIONS, COMMANDS, CommandSpec, Scope, clsid_text};
+    use airpack_shell::{ARCHIVE_EXTENSIONS, COMMANDS, MENUS, MenuSpec, Scope, clsid_text};
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
@@ -1110,17 +1110,17 @@ mod shell {
         unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, sub.as_ptr()) };
     }
 
-    fn register_clsid(spec: &CommandSpec, dll: &Path) -> io::Result<()> {
-        let key = format!("Software\\Classes\\CLSID\\{}", clsid_text(spec.guid));
+    fn register_clsid(guid: u128, title: &str, dll: &Path) -> io::Result<()> {
+        let key = format!("Software\\Classes\\CLSID\\{}", clsid_text(guid));
         let inproc = format!("{key}\\InprocServer32");
-        set_string(&key, "", spec.title)?;
+        set_string(&key, "", title)?;
         set_string(&inproc, "", &dll.display().to_string())?;
         set_string(&inproc, "ThreadingModel", "Apartment")
     }
 
-    fn set_verb(base: &str, spec: &CommandSpec, clsid: &str, gui: &Path) -> io::Result<()> {
-        let key = format!("{base}\\shell\\{}", spec.verb);
-        set_string(&key, "", spec.title)?;
+    fn set_verb(base: &str, menu: &MenuSpec, clsid: &str, gui: &Path) -> io::Result<()> {
+        let key = format!("{base}\\shell\\{}", menu.verb);
+        set_string(&key, "", menu.title)?;
         set_string(&key, "ExplorerCommandHandler", clsid)?;
         set_string(&key, "CommandStateSync", "")?;
         set_string(&key, "Icon", &gui.display().to_string())
@@ -1134,51 +1134,75 @@ mod shell {
                 "AirPack.ExtractHere",
                 "AirPack.ExtractTo",
                 "AirPack.Test",
+                "AirPack.10.Open",
+                "AirPack.20.ExtractTo",
+                "AirPack.30.ExtractHere",
+                "AirPack.40.ExtractNamed",
+                "AirPack.50.Test",
             ] {
                 delete_tree(&format!("{classes}\\shell\\{verb}"));
             }
         }
-        for verb in ["AirPack.Add7z", "AirPack.AddZip"] {
+        for verb in [
+            "AirPack.Add7z",
+            "AirPack.AddZip",
+            "AirPack.10.Add7z",
+            "AirPack.20.AddZip",
+        ] {
             delete_tree(&format!("Software\\Classes\\Directory\\shell\\{verb}"));
         }
+        // The Test command was removed; its COM class is no longer part of COMMANDS.
+        delete_tree(&format!(
+            "Software\\Classes\\CLSID\\{}",
+            clsid_text(0xeb04be15_1ecc_405f_a289_8b88619846d5)
+        ));
     }
 
     pub fn integrate() -> io::Result<()> {
         let (cli, gui) = exe_paths();
         let dll = cli.with_file_name("airpack_shell.dll");
         remove_legacy();
-        for spec in COMMANDS {
-            let clsid = clsid_text(spec.guid);
-            register_clsid(spec, &dll)?;
-            match spec.scope {
+        for menu in MENUS {
+            register_clsid(menu.guid, menu.title, &dll)?;
+            let clsid = clsid_text(menu.guid);
+            match menu.scope {
                 Scope::Archive => {
                     for ext in ARCHIVE_EXTENSIONS {
                         let classes = format!("Software\\Classes\\SystemFileAssociations\\.{ext}");
-                        set_verb(&classes, spec, &clsid, &gui)?;
+                        set_verb(&classes, menu, &clsid, &gui)?;
                     }
                 }
-                Scope::Directory => set_verb("Software\\Classes\\Directory", spec, &clsid, &gui)?,
+                Scope::Directory => set_verb("Software\\Classes\\Directory", menu, &clsid, &gui)?,
             }
+        }
+        for spec in COMMANDS {
+            register_clsid(spec.guid, spec.title, &dll)?;
         }
         Ok(())
     }
 
     pub fn unintegrate() -> io::Result<()> {
-        for spec in COMMANDS {
-            match spec.scope {
+        for menu in MENUS {
+            match menu.scope {
                 Scope::Archive => {
                     for ext in ARCHIVE_EXTENSIONS {
                         let classes = format!("Software\\Classes\\SystemFileAssociations\\.{ext}");
-                        delete_tree(&format!("{classes}\\shell\\{}", spec.verb));
+                        delete_tree(&format!("{classes}\\shell\\{}", menu.verb));
                     }
                 }
                 Scope::Directory => {
                     delete_tree(&format!(
                         "Software\\Classes\\Directory\\shell\\{}",
-                        spec.verb
+                        menu.verb
                     ));
                 }
             }
+            delete_tree(&format!(
+                "Software\\Classes\\CLSID\\{}",
+                clsid_text(menu.guid)
+            ));
+        }
+        for spec in COMMANDS {
             delete_tree(&format!(
                 "Software\\Classes\\CLSID\\{}",
                 clsid_text(spec.guid)

@@ -61,10 +61,6 @@
             <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{966aed94-6685-4b3c-a571-bb4af4eca184}" Value="Extract to Folder" Type="string"/>
             <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{966aed94-6685-4b3c-a571-bb4af4eca184}\InprocServer32" Value="[#AirpackShellDll]" Type="string"/>
             <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{966aed94-6685-4b3c-a571-bb4af4eca184}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
-            <!-- Test -->
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{eb04be15-1ecc-405f-a289-8b88619846d5}" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{eb04be15-1ecc-405f-a289-8b88619846d5}\InprocServer32" Value="[#AirpackShellDll]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{eb04be15-1ecc-405f-a289-8b88619846d5}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
             <!-- Add7z -->
             <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{8438c444-7dc1-46d7-a698-e2aad9a536fe}" Value="Add to 7z Archive" Type="string"/>
             <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{8438c444-7dc1-46d7-a698-e2aad9a536fe}\InprocServer32" Value="[#AirpackShellDll]" Type="string"/>
@@ -73,394 +69,94 @@
             <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{5e96449d-981d-4246-ae56-395eecc4135e}" Value="Add to zip Archive" Type="string"/>
             <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{5e96449d-981d-4246-ae56-395eecc4135e}\InprocServer32" Value="[#AirpackShellDll]" Type="string"/>
             <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{5e96449d-981d-4246-ae56-395eecc4135e}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.10.Open" Value="Open with AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.10.Open" Name="ExplorerCommandHandler" Value="{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.10.Open" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.10.Open" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.10.Open" Value="Open with AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.10.Open" Name="ExplorerCommandHandler" Value="{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.10.Open" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.10.Open" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.10.Open" Value="Open with AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.10.Open" Name="ExplorerCommandHandler" Value="{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.10.Open" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.10.Open" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.10.Open" Value="Open with AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.10.Open" Name="ExplorerCommandHandler" Value="{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.10.Open" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.10.Open" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.10.Open" Value="Open with AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.10.Open" Name="ExplorerCommandHandler" Value="{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.10.Open" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.10.Open" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.10.Open" Value="Open with AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.10.Open" Name="ExplorerCommandHandler" Value="{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.10.Open" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.10.Open" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.10.Open" Value="Open with AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.10.Open" Name="ExplorerCommandHandler" Value="{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.10.Open" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.10.Open" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.10.Open" Value="Open with AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.10.Open" Name="ExplorerCommandHandler" Value="{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.10.Open" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.10.Open" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.10.Open" Value="Open with AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.10.Open" Name="ExplorerCommandHandler" Value="{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.10.Open" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.10.Open" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.10.Open" Value="Open with AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.10.Open" Name="ExplorerCommandHandler" Value="{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.10.Open" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.10.Open" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.10.Open" Value="Open with AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.10.Open" Name="ExplorerCommandHandler" Value="{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.10.Open" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.10.Open" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.10.Open" Value="Open with AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.10.Open" Name="ExplorerCommandHandler" Value="{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.10.Open" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.10.Open" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.10.Open" Value="Open with AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.10.Open" Name="ExplorerCommandHandler" Value="{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.10.Open" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.10.Open" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.10.Open" Value="Open with AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.10.Open" Name="ExplorerCommandHandler" Value="{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.10.Open" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.10.Open" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.10.Open" Value="Open with AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.10.Open" Name="ExplorerCommandHandler" Value="{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.10.Open" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.10.Open" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.10.Open" Value="Open with AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.10.Open" Name="ExplorerCommandHandler" Value="{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.10.Open" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.10.Open" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.10.Open" Value="Open with AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.10.Open" Name="ExplorerCommandHandler" Value="{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.10.Open" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.10.Open" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.10.Open" Value="Open with AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.10.Open" Name="ExplorerCommandHandler" Value="{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.10.Open" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.10.Open" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.10.Open" Value="Open with AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.10.Open" Name="ExplorerCommandHandler" Value="{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.10.Open" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.10.Open" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.20.ExtractTo" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.20.ExtractTo" Name="ExplorerCommandHandler" Value="{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.20.ExtractTo" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.20.ExtractTo" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.20.ExtractTo" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.20.ExtractTo" Name="ExplorerCommandHandler" Value="{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.20.ExtractTo" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.20.ExtractTo" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.20.ExtractTo" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.20.ExtractTo" Name="ExplorerCommandHandler" Value="{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.20.ExtractTo" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.20.ExtractTo" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.20.ExtractTo" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.20.ExtractTo" Name="ExplorerCommandHandler" Value="{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.20.ExtractTo" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.20.ExtractTo" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.20.ExtractTo" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.20.ExtractTo" Name="ExplorerCommandHandler" Value="{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.20.ExtractTo" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.20.ExtractTo" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.20.ExtractTo" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.20.ExtractTo" Name="ExplorerCommandHandler" Value="{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.20.ExtractTo" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.20.ExtractTo" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.20.ExtractTo" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.20.ExtractTo" Name="ExplorerCommandHandler" Value="{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.20.ExtractTo" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.20.ExtractTo" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.20.ExtractTo" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.20.ExtractTo" Name="ExplorerCommandHandler" Value="{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.20.ExtractTo" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.20.ExtractTo" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.20.ExtractTo" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.20.ExtractTo" Name="ExplorerCommandHandler" Value="{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.20.ExtractTo" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.20.ExtractTo" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.20.ExtractTo" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.20.ExtractTo" Name="ExplorerCommandHandler" Value="{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.20.ExtractTo" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.20.ExtractTo" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.20.ExtractTo" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.20.ExtractTo" Name="ExplorerCommandHandler" Value="{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.20.ExtractTo" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.20.ExtractTo" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.20.ExtractTo" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.20.ExtractTo" Name="ExplorerCommandHandler" Value="{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.20.ExtractTo" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.20.ExtractTo" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.20.ExtractTo" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.20.ExtractTo" Name="ExplorerCommandHandler" Value="{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.20.ExtractTo" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.20.ExtractTo" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.20.ExtractTo" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.20.ExtractTo" Name="ExplorerCommandHandler" Value="{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.20.ExtractTo" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.20.ExtractTo" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.20.ExtractTo" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.20.ExtractTo" Name="ExplorerCommandHandler" Value="{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.20.ExtractTo" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.20.ExtractTo" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.20.ExtractTo" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.20.ExtractTo" Name="ExplorerCommandHandler" Value="{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.20.ExtractTo" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.20.ExtractTo" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.20.ExtractTo" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.20.ExtractTo" Name="ExplorerCommandHandler" Value="{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.20.ExtractTo" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.20.ExtractTo" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.20.ExtractTo" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.20.ExtractTo" Name="ExplorerCommandHandler" Value="{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.20.ExtractTo" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.20.ExtractTo" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.20.ExtractTo" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.20.ExtractTo" Name="ExplorerCommandHandler" Value="{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.20.ExtractTo" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.20.ExtractTo" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.30.ExtractHere" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.30.ExtractHere" Name="ExplorerCommandHandler" Value="{6150667a-9b39-4784-b74b-c70041a49430}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.30.ExtractHere" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.30.ExtractHere" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.30.ExtractHere" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.30.ExtractHere" Name="ExplorerCommandHandler" Value="{6150667a-9b39-4784-b74b-c70041a49430}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.30.ExtractHere" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.30.ExtractHere" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.30.ExtractHere" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.30.ExtractHere" Name="ExplorerCommandHandler" Value="{6150667a-9b39-4784-b74b-c70041a49430}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.30.ExtractHere" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.30.ExtractHere" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.30.ExtractHere" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.30.ExtractHere" Name="ExplorerCommandHandler" Value="{6150667a-9b39-4784-b74b-c70041a49430}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.30.ExtractHere" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.30.ExtractHere" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.30.ExtractHere" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.30.ExtractHere" Name="ExplorerCommandHandler" Value="{6150667a-9b39-4784-b74b-c70041a49430}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.30.ExtractHere" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.30.ExtractHere" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.30.ExtractHere" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.30.ExtractHere" Name="ExplorerCommandHandler" Value="{6150667a-9b39-4784-b74b-c70041a49430}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.30.ExtractHere" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.30.ExtractHere" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.30.ExtractHere" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.30.ExtractHere" Name="ExplorerCommandHandler" Value="{6150667a-9b39-4784-b74b-c70041a49430}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.30.ExtractHere" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.30.ExtractHere" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.30.ExtractHere" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.30.ExtractHere" Name="ExplorerCommandHandler" Value="{6150667a-9b39-4784-b74b-c70041a49430}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.30.ExtractHere" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.30.ExtractHere" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.30.ExtractHere" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.30.ExtractHere" Name="ExplorerCommandHandler" Value="{6150667a-9b39-4784-b74b-c70041a49430}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.30.ExtractHere" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.30.ExtractHere" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.30.ExtractHere" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.30.ExtractHere" Name="ExplorerCommandHandler" Value="{6150667a-9b39-4784-b74b-c70041a49430}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.30.ExtractHere" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.30.ExtractHere" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.30.ExtractHere" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.30.ExtractHere" Name="ExplorerCommandHandler" Value="{6150667a-9b39-4784-b74b-c70041a49430}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.30.ExtractHere" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.30.ExtractHere" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.30.ExtractHere" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.30.ExtractHere" Name="ExplorerCommandHandler" Value="{6150667a-9b39-4784-b74b-c70041a49430}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.30.ExtractHere" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.30.ExtractHere" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.30.ExtractHere" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.30.ExtractHere" Name="ExplorerCommandHandler" Value="{6150667a-9b39-4784-b74b-c70041a49430}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.30.ExtractHere" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.30.ExtractHere" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.30.ExtractHere" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.30.ExtractHere" Name="ExplorerCommandHandler" Value="{6150667a-9b39-4784-b74b-c70041a49430}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.30.ExtractHere" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.30.ExtractHere" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.30.ExtractHere" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.30.ExtractHere" Name="ExplorerCommandHandler" Value="{6150667a-9b39-4784-b74b-c70041a49430}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.30.ExtractHere" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.30.ExtractHere" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.30.ExtractHere" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.30.ExtractHere" Name="ExplorerCommandHandler" Value="{6150667a-9b39-4784-b74b-c70041a49430}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.30.ExtractHere" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.30.ExtractHere" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.30.ExtractHere" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.30.ExtractHere" Name="ExplorerCommandHandler" Value="{6150667a-9b39-4784-b74b-c70041a49430}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.30.ExtractHere" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.30.ExtractHere" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.30.ExtractHere" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.30.ExtractHere" Name="ExplorerCommandHandler" Value="{6150667a-9b39-4784-b74b-c70041a49430}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.30.ExtractHere" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.30.ExtractHere" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.30.ExtractHere" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.30.ExtractHere" Name="ExplorerCommandHandler" Value="{6150667a-9b39-4784-b74b-c70041a49430}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.30.ExtractHere" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.30.ExtractHere" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.40.ExtractNamed" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.40.ExtractNamed" Name="ExplorerCommandHandler" Value="{966aed94-6685-4b3c-a571-bb4af4eca184}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.40.ExtractNamed" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.40.ExtractNamed" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.40.ExtractNamed" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.40.ExtractNamed" Name="ExplorerCommandHandler" Value="{966aed94-6685-4b3c-a571-bb4af4eca184}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.40.ExtractNamed" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.40.ExtractNamed" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.40.ExtractNamed" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.40.ExtractNamed" Name="ExplorerCommandHandler" Value="{966aed94-6685-4b3c-a571-bb4af4eca184}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.40.ExtractNamed" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.40.ExtractNamed" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.40.ExtractNamed" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.40.ExtractNamed" Name="ExplorerCommandHandler" Value="{966aed94-6685-4b3c-a571-bb4af4eca184}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.40.ExtractNamed" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.40.ExtractNamed" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.40.ExtractNamed" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.40.ExtractNamed" Name="ExplorerCommandHandler" Value="{966aed94-6685-4b3c-a571-bb4af4eca184}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.40.ExtractNamed" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.40.ExtractNamed" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.40.ExtractNamed" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.40.ExtractNamed" Name="ExplorerCommandHandler" Value="{966aed94-6685-4b3c-a571-bb4af4eca184}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.40.ExtractNamed" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.40.ExtractNamed" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.40.ExtractNamed" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.40.ExtractNamed" Name="ExplorerCommandHandler" Value="{966aed94-6685-4b3c-a571-bb4af4eca184}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.40.ExtractNamed" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.40.ExtractNamed" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.40.ExtractNamed" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.40.ExtractNamed" Name="ExplorerCommandHandler" Value="{966aed94-6685-4b3c-a571-bb4af4eca184}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.40.ExtractNamed" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.40.ExtractNamed" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.40.ExtractNamed" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.40.ExtractNamed" Name="ExplorerCommandHandler" Value="{966aed94-6685-4b3c-a571-bb4af4eca184}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.40.ExtractNamed" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.40.ExtractNamed" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.40.ExtractNamed" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.40.ExtractNamed" Name="ExplorerCommandHandler" Value="{966aed94-6685-4b3c-a571-bb4af4eca184}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.40.ExtractNamed" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.40.ExtractNamed" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.40.ExtractNamed" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.40.ExtractNamed" Name="ExplorerCommandHandler" Value="{966aed94-6685-4b3c-a571-bb4af4eca184}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.40.ExtractNamed" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.40.ExtractNamed" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.40.ExtractNamed" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.40.ExtractNamed" Name="ExplorerCommandHandler" Value="{966aed94-6685-4b3c-a571-bb4af4eca184}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.40.ExtractNamed" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.40.ExtractNamed" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.40.ExtractNamed" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.40.ExtractNamed" Name="ExplorerCommandHandler" Value="{966aed94-6685-4b3c-a571-bb4af4eca184}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.40.ExtractNamed" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.40.ExtractNamed" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.40.ExtractNamed" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.40.ExtractNamed" Name="ExplorerCommandHandler" Value="{966aed94-6685-4b3c-a571-bb4af4eca184}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.40.ExtractNamed" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.40.ExtractNamed" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.40.ExtractNamed" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.40.ExtractNamed" Name="ExplorerCommandHandler" Value="{966aed94-6685-4b3c-a571-bb4af4eca184}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.40.ExtractNamed" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.40.ExtractNamed" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.40.ExtractNamed" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.40.ExtractNamed" Name="ExplorerCommandHandler" Value="{966aed94-6685-4b3c-a571-bb4af4eca184}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.40.ExtractNamed" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.40.ExtractNamed" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.40.ExtractNamed" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.40.ExtractNamed" Name="ExplorerCommandHandler" Value="{966aed94-6685-4b3c-a571-bb4af4eca184}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.40.ExtractNamed" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.40.ExtractNamed" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.40.ExtractNamed" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.40.ExtractNamed" Name="ExplorerCommandHandler" Value="{966aed94-6685-4b3c-a571-bb4af4eca184}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.40.ExtractNamed" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.40.ExtractNamed" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.40.ExtractNamed" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.40.ExtractNamed" Name="ExplorerCommandHandler" Value="{966aed94-6685-4b3c-a571-bb4af4eca184}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.40.ExtractNamed" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.40.ExtractNamed" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.50.Test" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.50.Test" Name="ExplorerCommandHandler" Value="{eb04be15-1ecc-405f-a289-8b88619846d5}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.50.Test" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack.50.Test" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.50.Test" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.50.Test" Name="ExplorerCommandHandler" Value="{eb04be15-1ecc-405f-a289-8b88619846d5}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.50.Test" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack.50.Test" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.50.Test" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.50.Test" Name="ExplorerCommandHandler" Value="{eb04be15-1ecc-405f-a289-8b88619846d5}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.50.Test" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack.50.Test" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.50.Test" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.50.Test" Name="ExplorerCommandHandler" Value="{eb04be15-1ecc-405f-a289-8b88619846d5}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.50.Test" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack.50.Test" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.50.Test" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.50.Test" Name="ExplorerCommandHandler" Value="{eb04be15-1ecc-405f-a289-8b88619846d5}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.50.Test" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack.50.Test" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.50.Test" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.50.Test" Name="ExplorerCommandHandler" Value="{eb04be15-1ecc-405f-a289-8b88619846d5}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.50.Test" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack.50.Test" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.50.Test" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.50.Test" Name="ExplorerCommandHandler" Value="{eb04be15-1ecc-405f-a289-8b88619846d5}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.50.Test" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack.50.Test" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.50.Test" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.50.Test" Name="ExplorerCommandHandler" Value="{eb04be15-1ecc-405f-a289-8b88619846d5}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.50.Test" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack.50.Test" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.50.Test" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.50.Test" Name="ExplorerCommandHandler" Value="{eb04be15-1ecc-405f-a289-8b88619846d5}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.50.Test" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack.50.Test" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.50.Test" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.50.Test" Name="ExplorerCommandHandler" Value="{eb04be15-1ecc-405f-a289-8b88619846d5}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.50.Test" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack.50.Test" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.50.Test" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.50.Test" Name="ExplorerCommandHandler" Value="{eb04be15-1ecc-405f-a289-8b88619846d5}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.50.Test" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack.50.Test" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.50.Test" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.50.Test" Name="ExplorerCommandHandler" Value="{eb04be15-1ecc-405f-a289-8b88619846d5}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.50.Test" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack.50.Test" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.50.Test" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.50.Test" Name="ExplorerCommandHandler" Value="{eb04be15-1ecc-405f-a289-8b88619846d5}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.50.Test" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack.50.Test" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.50.Test" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.50.Test" Name="ExplorerCommandHandler" Value="{eb04be15-1ecc-405f-a289-8b88619846d5}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.50.Test" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack.50.Test" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.50.Test" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.50.Test" Name="ExplorerCommandHandler" Value="{eb04be15-1ecc-405f-a289-8b88619846d5}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.50.Test" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack.50.Test" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.50.Test" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.50.Test" Name="ExplorerCommandHandler" Value="{eb04be15-1ecc-405f-a289-8b88619846d5}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.50.Test" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack.50.Test" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.50.Test" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.50.Test" Name="ExplorerCommandHandler" Value="{eb04be15-1ecc-405f-a289-8b88619846d5}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.50.Test" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack.50.Test" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.50.Test" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.50.Test" Name="ExplorerCommandHandler" Value="{eb04be15-1ecc-405f-a289-8b88619846d5}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.50.Test" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack.50.Test" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.50.Test" Value="Test Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.50.Test" Name="ExplorerCommandHandler" Value="{eb04be15-1ecc-405f-a289-8b88619846d5}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.50.Test" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack.50.Test" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\AirPack.10.Add7z" Value="Add to 7z Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\AirPack.10.Add7z" Name="ExplorerCommandHandler" Value="{8438c444-7dc1-46d7-a698-e2aad9a536fe}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\AirPack.10.Add7z" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\AirPack.10.Add7z" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\AirPack.20.AddZip" Value="Add to zip Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\AirPack.20.AddZip" Name="ExplorerCommandHandler" Value="{5e96449d-981d-4246-ae56-395eecc4135e}" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\AirPack.20.AddZip" Name="CommandStateSync" Value="airpack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\AirPack.20.AddZip" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <!-- Archive menu -->
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{23273a81-8ecf-4365-9ff1-879d62a8ceb0}\InprocServer32" Value="[#AirpackShellDll]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{23273a81-8ecf-4365-9ff1-879d62a8ceb0}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
+            <!-- Directory menu -->
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{a2351a77-cc42-4179-8f84-843cb531a573}" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{a2351a77-cc42-4179-8f84-843cb531a573}\InprocServer32" Value="[#AirpackShellDll]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{a2351a77-cc42-4179-8f84-843cb531a573}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.7z\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zip\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipa\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ipsw\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rar\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tar\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.gz\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tgz\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bz2\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz2\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tbz\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.xz\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.txz\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.zst\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tzst\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cpio\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rpm\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iso\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cab\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\AirPack" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\AirPack" Name="ExplorerCommandHandler" Value="{a2351a77-cc42-4179-8f84-843cb531a573}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
           </Component>
           </Directory>
         </Directory>

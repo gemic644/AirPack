@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use airpack_core::format::{
     self, Change, CreateOptions, ExtractOptions, ExtractReport, OpenOptions, Selection, Source,
-    TestReport, UpdateOptions, UpdateReport,
+    UpdateOptions, UpdateReport,
 };
 use airpack_core::job::JobCtl;
 use airpack_core::{ArchiveInfo, Error, FormatId};
@@ -38,8 +38,6 @@ pub enum JobDone {
         /// The outcome.
         result: Result<(), Error>,
     },
-    /// A test finished.
-    Tested(Result<TestReport, Error>),
     /// A single entry was extracted for previewing.
     Preview {
         /// The entry path inside the archive.
@@ -169,36 +167,6 @@ pub fn spawn_create(
     });
     Job {
         label: "创建归档".into(),
-        ctl,
-        rx,
-        started: Instant::now(),
-        cancellable: true,
-    }
-}
-
-/// Starts testing an archive.
-pub fn spawn_test(
-    archive: PathBuf,
-    password: Option<String>,
-    totals: (u64, u64),
-    waker: Waker,
-) -> Job {
-    let (tx, rx) = channel();
-    let ctl = JobCtl::new();
-    ctl.set_totals(totals.0, totals.1);
-    let c = ctl.clone();
-    std::thread::spawn(move || {
-        let result = format::test(
-            &archive,
-            &OpenOptions { password },
-            airpack_core::Limits::default(),
-            &c,
-        );
-        let _ = tx.send(JobDone::Tested(result));
-        waker.wake();
-    });
-    Job {
-        label: "测试归档".into(),
         ctl,
         rx,
         started: Instant::now(),

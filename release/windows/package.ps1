@@ -131,7 +131,7 @@ if (-not (Test-Path $msi)) { throw "missing $msi" }
 Remove-Item -Force ([IO.Path]::ChangeExtension($msi, ".wixpdb")) -ErrorAction SilentlyContinue
 
 if ($Verify) {
-    $integrationKey = "HKCU:\Software\Classes\SystemFileAssociations\.zip\shell\AirPack.10.Open"
+    $integrationKey = "HKCU:\Software\Classes\SystemFileAssociations\.zip\shell\AirPack"
     $requiredFiles = @("airpack.exe", "airpack-app.exe", "airpack_shell.dll", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md")
 
     # NSIS silent install, integration check and silent uninstall.
