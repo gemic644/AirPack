@@ -36,11 +36,55 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
       - name: Build release
-        run: cargo build --release -p airpack-cli -p airpack-app
+        run: cargo build --release --locked -p airpack-cli -p airpack-app
+      - name: Smoke test release binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          mkdir -p "$root/src/sub"
+          printf 'hello\n' > "$root/src/a.txt"
+          printf '中文\n' > "$root/src/中文.txt"
+          printf 'nested\n' > "$root/src/sub/b.txt"
+          bin="$PWD/target/release/airpack"
+          version=$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)
+          got=$("$bin" version)
+          if [ "$got" != "AirPack $version" ]; then
+            echo "unexpected version: $got (expected AirPack $version)" >&2
+            exit 1
+          fi
+          for ext in 7z zip tar.gz; do
+            archive="$root/test.$ext"
+            out="$root/out-$ext"
+            "$bin" a "$archive" "$root/src" -mx=1
+            "$bin" t "$archive"
+            "$bin" x "$archive" -o"$out" -y
+            cmp "$root/src/a.txt" "$out/src/a.txt"
+            cmp "$root/src/中文.txt" "$out/src/中文.txt"
+            cmp "$root/src/sub/b.txt" "$out/src/sub/b.txt"
+          done
+          rpm=crates/airpack-core/tests/fixtures/hello-v6.rpm
+          "$bin" l "$rpm" > /dev/null
+          "$bin" t "$rpm"
+          "$bin" x "$rpm" -o"$root/rpm" -y
+          printf 'second\n' > "$root/expected-b.txt"
+          cmp "$root/expected-b.txt" "$root/rpm/usr/share/hello/b.txt"
+          iso=crates/airpack-core/tests/fixtures/test.iso
+          "$bin" l "$iso" > /dev/null
+          "$bin" t "$iso"
+          "$bin" x "$iso" -o"$root/iso" -y A/B/C/1
+          printf 'file1\n' > "$root/expected-iso.txt"
+          cmp "$root/expected-iso.txt" "$root/iso/A/B/C/1"
+          rar=crates/airpack-core/tests/fixtures/rar5_stored.rar
+          "$bin" t "$rar"
+          "$bin" x "$rar" -o"$root/rar" -y
+          printf 'hello libarchive test suite!\n' > "$root/expected-rar.txt"
+          cmp "$root/expected-rar.txt" "$root/rar/helloworld.txt"
 
   windows:
     name: Windows
@@ -54,33 +98,95 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
       - name: Build release
-        run: cargo build --release --workspace
+        run: cargo build --release --locked --workspace
       - name: Archive round trip and 7-Zip compatibility
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $root = Join-Path $env:RUNNER_TEMP "airpack-smoke"
-          New-Item -ItemType Directory -Path "$root\src" -Force | Out-Null
-          Set-Content -Path "$root\src\a.txt" -Value "hello"
-          Set-Content -Path "$root\src\中文.txt" -Value "你好" -Encoding utf8
+          Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Path "$root\src\sub" -Force | Out-Null
+          $utf8 = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllText("$root\src\a.txt", "hello", $utf8)
+          [System.IO.File]::WriteAllText("$root\src\中文.txt", "你好", $utf8)
+          [System.IO.File]::WriteAllText("$root\src\sub\b.txt", "nested", $utf8)
           $airpack = Join-Path $env:GITHUB_WORKSPACE "target\release\airpack.exe"
-          & $airpack a "$root\test.7z" "$root\src" -mx=1
-          if ($LASTEXITCODE -ne 0) { throw "create failed" }
-          & $airpack t "$root\test.7z"
-          if ($LASTEXITCODE -ne 0) { throw "test failed" }
-          & $airpack x "$root\test.7z" -o"$root\out" -y
-          if ($LASTEXITCODE -ne 0) { throw "extract failed" }
-          if (-not (Test-Path "$root\out\src\a.txt")) { throw "a.txt missing after extraction" }
-          if ((Get-Content "$root\out\src\a.txt" -Raw).Trim() -ne "hello") { throw "a.txt content differs" }
+          $versionLine = Select-String -Path (Join-Path $env:GITHUB_WORKSPACE "Cargo.toml") -Pattern '^version = "([^"]+)"' | Select-Object -First 1
+          $version = $versionLine.Matches[0].Groups[1].Value
+          $gotVersion = (& $airpack version).Trim()
+          if ($LASTEXITCODE -ne 0) { throw "version failed" }
+          if ($gotVersion -ne "AirPack $version") { throw "unexpected version: $gotVersion (expected AirPack $version)" }
+          function Assert-SameBytes([string]$expected, [string]$actual) {
+            if (-not (Test-Path $actual)) { throw "$actual missing after extraction" }
+            $e = [Convert]::ToHexString([System.IO.File]::ReadAllBytes($expected))
+            $a = [Convert]::ToHexString([System.IO.File]::ReadAllBytes($actual))
+            if ($e -ne $a) { throw "$actual content differs from $expected" }
+          }
+          foreach ($ext in @("7z", "zip", "tar.gz")) {
+            $archive = Join-Path $root "test.$ext"
+            $out = Join-Path $root "out-$ext"
+            & $airpack a $archive "$root\src" -mx=1
+            if ($LASTEXITCODE -ne 0) { throw "create $ext failed" }
+            & $airpack t $archive
+            if ($LASTEXITCODE -ne 0) { throw "test $ext failed" }
+            & $airpack x $archive -o"$out" -y
+            if ($LASTEXITCODE -ne 0) { throw "extract $ext failed" }
+            Assert-SameBytes "$root\src\a.txt" "$out\src\a.txt"
+            Assert-SameBytes "$root\src\中文.txt" "$out\src\中文.txt"
+            Assert-SameBytes "$root\src\sub\b.txt" "$out\src\sub\b.txt"
+          }
+          $workspace = $env:GITHUB_WORKSPACE
+          $rpm = Join-Path $workspace "crates\airpack-core\tests\fixtures\hello-v6.rpm"
+          & $airpack l $rpm | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "listing the RPM fixture failed" }
+          & $airpack t $rpm
+          if ($LASTEXITCODE -ne 0) { throw "testing the RPM fixture failed" }
+          & $airpack x $rpm -o"$root\rpm" -y
+          if ($LASTEXITCODE -ne 0) { throw "extracting the RPM fixture failed" }
+          $expected = Join-Path $root "expected.txt"
+          [System.IO.File]::WriteAllText($expected, "second`n", $utf8)
+          Assert-SameBytes $expected "$root\rpm\usr\share\hello\b.txt"
+          $iso = Join-Path $workspace "crates\airpack-core\tests\fixtures\test.iso"
+          & $airpack l $iso | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "listing the ISO fixture failed" }
+          & $airpack t $iso
+          if ($LASTEXITCODE -ne 0) { throw "testing the ISO fixture failed" }
+          & $airpack x $iso -o"$root\iso" -y "A/B/C/1"
+          if ($LASTEXITCODE -ne 0) { throw "extracting from the ISO fixture failed" }
+          [System.IO.File]::WriteAllText($expected, "file1`n", $utf8)
+          Assert-SameBytes $expected "$root\iso\A\B\C\1"
+          $rar = Join-Path $workspace "crates\airpack-core\tests\fixtures\rar5_stored.rar"
+          & $airpack t $rar
+          if ($LASTEXITCODE -ne 0) { throw "testing the RAR fixture failed" }
+          & $airpack x $rar -o"$root\rar" -y
+          if ($LASTEXITCODE -ne 0) { throw "extracting the RAR fixture failed" }
+          [System.IO.File]::WriteAllText($expected, "hello libarchive test suite!`n", $utf8)
+          Assert-SameBytes $expected "$root\rar\helloworld.txt"
           $sevenZip = "C:\Program Files\7-Zip\7z.exe"
+          if (-not (Test-Path $sevenZip)) {
+            $found = Get-Command 7z.exe -ErrorAction SilentlyContinue
+            if ($null -ne $found) { $sevenZip = $found.Source }
+          }
           if (Test-Path $sevenZip) {
             & $sevenZip t "$root\test.7z" -bd
             if ($LASTEXITCODE -ne 0) { throw "7-Zip rejected the archive" }
-            Write-Host "7-Zip accepted the archive"
+            Push-Location "$root\src"
+            try {
+              & $sevenZip a -t7z "$root\from-7zip.7z" "a.txt" -bd | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw "7-Zip failed to create an archive" }
+            } finally {
+              Pop-Location
+            }
+            & $airpack t "$root\from-7zip.7z"
+            if ($LASTEXITCODE -ne 0) { throw "AirPack rejected the 7-Zip archive" }
+            & $airpack x "$root\from-7zip.7z" -o"$root\from-7zip" -y
+            if ($LASTEXITCODE -ne 0) { throw "AirPack failed to extract the 7-Zip archive" }
+            Assert-SameBytes "$root\src\a.txt" "$root\from-7zip\a.txt"
+            Write-Host "7-Zip accepted AirPack's archive and AirPack read 7-Zip's archive"
           } else {
-            Write-Host "7-Zip is not installed; skipping the interoperability check"
+            Write-Host "7-Zip is not installed; skipping the optional interoperability smoke test"
           }

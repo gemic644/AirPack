@@ -212,8 +212,8 @@ minisign -Vm AirPack-2026.1215.1-windows-x64.zip -P RWQ4+JqaQvnHSLfcXQziz+I8fjZq
 
 `.github/workflows/ci.yml` 在 GitHub Actions 上运行两个任务：
 
-- Linux：格式检查、Clippy `-D warnings`、全部测试、发布构建。
-- Windows（`windows-latest` 原生，不是 Wine）：同一套测试、发布构建，以及创建/测试/解压后交给系统 7-Zip 校验的冒烟测试。
+- Linux：格式检查、Clippy `-D warnings`、全部测试、发布构建，以及发布二进制的 7z/zip/tar.gz 往返、UTF-8 文件名和只读格式夹具冒烟测试。
+- Windows（`windows-latest` 原生，不是 Wine）：同一套测试、发布构建，以及 7z/zip/tar.gz 往返、UTF-8 文件名、只读格式夹具；若 runner 提供系统 7-Zip，则额外验证双向互操作。
 
 像素快照比对在 CI 中跳过（参考图依赖录制机器的字体与时区：修改时间按本机时区显示），其余断言照常执行；本地运行 `scripts/check.sh` 仍会比对快照，该脚本把时区固定为 `Asia/Shanghai`（可用 `AIRPACK_TZ` 覆盖），因为参考图是在这个时区录制的。环境变量 `AIRPACK_SKIP_SNAPSHOTS` 为 `1` 或 `true` 时跳过比对。
 
