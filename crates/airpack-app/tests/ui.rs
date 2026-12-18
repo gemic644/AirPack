@@ -488,6 +488,34 @@ fn automatic_update_installs_a_newer_release_on_start() {
 }
 
 #[test]
+fn dragging_a_column_edge_to_the_right_widens_the_column_to_the_right() {
+    let (_tmp, archive) = fixture();
+    let mut h = opened(&archive, (1100.0, 720.0), theme::light());
+    h.frame();
+    let name_before = h.get(Role::Splitter, "名称").rect();
+    let modified_before = h.get(Role::Splitter, "修改时间").rect();
+    let at = (
+        modified_before.x + modified_before.w / 2.0,
+        modified_before.y + modified_before.h / 2.0,
+    );
+    h.press_at(at);
+    h.move_to((at.0 + 40.0, at.1));
+    h.frame();
+    let name_after = h.get(Role::Splitter, "名称").rect();
+    let modified_after = h.get(Role::Splitter, "修改时间").rect();
+    assert!(
+        (name_after.x - name_before.x).abs() < 1.0,
+        "the name column should keep its width"
+    );
+    assert!(
+        (modified_after.x - (modified_before.x + 40.0)).abs() < 5.0,
+        "the dragged edge should follow the pointer"
+    );
+    h.release_at((at.0 + 40.0, at.1));
+    h.frame();
+}
+
+#[test]
 fn the_toolbar_offers_what_the_state_allows() {
     let mut h = Harness::with(
         setup().size(1100.0, 720.0).theme(theme::light()),
