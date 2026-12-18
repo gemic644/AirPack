@@ -158,6 +158,81 @@
             <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
             <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
           </Component>
+          <!-- Register AirPack as an app that opens archive files, so Windows Settings >
+               Default apps lists it under "Choose defaults by file type". Keep the ProgID,
+               extensions and labels in sync with crates/airpack-cli/src/main.rs and
+               crates/airpack-shell/src/lib.rs. -->
+          <Component Id="DefaultAppIntegration" Guid="*" Win64="yes">
+            <RegistryValue Root="HKCU" Key="Software\Classes\AirPack.Archive" Value="AirPack Archive" Type="string" KeyPath="yes"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\AirPack.Archive\DefaultIcon" Value="&quot;[#AirpackGuiExe]&quot;,0" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\AirPack.Archive\shell\open\command" Value="&quot;[#AirpackGuiExe]&quot; &quot;%1&quot;" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe" Name="FriendlyAppName" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe" Name="ApplicationCompany" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe" Name="DefaultIcon" Value="&quot;[#AirpackGuiExe]&quot;,0" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\shell\open\command" Value="&quot;[#AirpackGuiExe]&quot; &quot;%1&quot;" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities" Name="ApplicationName" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities" Name="ApplicationDescription" Value="Open and create archives" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities" Name="ApplicationIcon" Value="&quot;[#AirpackGuiExe]&quot;,0" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\RegisteredApplications" Name="AirPack" Value="Software\AirPack\Capabilities" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\.7z\OpenWithProgids" Name="AirPack.Archive" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\SupportedTypes" Name=".7z" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities\FileAssociations" Name=".7z" Value="AirPack.Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\.zip\OpenWithProgids" Name="AirPack.Archive" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\SupportedTypes" Name=".zip" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities\FileAssociations" Name=".zip" Value="AirPack.Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\.ipa\OpenWithProgids" Name="AirPack.Archive" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\SupportedTypes" Name=".ipa" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities\FileAssociations" Name=".ipa" Value="AirPack.Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\.ipsw\OpenWithProgids" Name="AirPack.Archive" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\SupportedTypes" Name=".ipsw" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities\FileAssociations" Name=".ipsw" Value="AirPack.Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\.rar\OpenWithProgids" Name="AirPack.Archive" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\SupportedTypes" Name=".rar" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities\FileAssociations" Name=".rar" Value="AirPack.Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\.tar\OpenWithProgids" Name="AirPack.Archive" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\SupportedTypes" Name=".tar" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities\FileAssociations" Name=".tar" Value="AirPack.Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\.gz\OpenWithProgids" Name="AirPack.Archive" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\SupportedTypes" Name=".gz" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities\FileAssociations" Name=".gz" Value="AirPack.Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\.tgz\OpenWithProgids" Name="AirPack.Archive" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\SupportedTypes" Name=".tgz" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities\FileAssociations" Name=".tgz" Value="AirPack.Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\.bz2\OpenWithProgids" Name="AirPack.Archive" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\SupportedTypes" Name=".bz2" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities\FileAssociations" Name=".bz2" Value="AirPack.Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\.tbz2\OpenWithProgids" Name="AirPack.Archive" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\SupportedTypes" Name=".tbz2" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities\FileAssociations" Name=".tbz2" Value="AirPack.Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\.tbz\OpenWithProgids" Name="AirPack.Archive" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\SupportedTypes" Name=".tbz" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities\FileAssociations" Name=".tbz" Value="AirPack.Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\.xz\OpenWithProgids" Name="AirPack.Archive" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\SupportedTypes" Name=".xz" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities\FileAssociations" Name=".xz" Value="AirPack.Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\.txz\OpenWithProgids" Name="AirPack.Archive" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\SupportedTypes" Name=".txz" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities\FileAssociations" Name=".txz" Value="AirPack.Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\.zst\OpenWithProgids" Name="AirPack.Archive" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\SupportedTypes" Name=".zst" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities\FileAssociations" Name=".zst" Value="AirPack.Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\.tzst\OpenWithProgids" Name="AirPack.Archive" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\SupportedTypes" Name=".tzst" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities\FileAssociations" Name=".tzst" Value="AirPack.Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\.cpio\OpenWithProgids" Name="AirPack.Archive" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\SupportedTypes" Name=".cpio" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities\FileAssociations" Name=".cpio" Value="AirPack.Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\.rpm\OpenWithProgids" Name="AirPack.Archive" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\SupportedTypes" Name=".rpm" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities\FileAssociations" Name=".rpm" Value="AirPack.Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\.iso\OpenWithProgids" Name="AirPack.Archive" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\SupportedTypes" Name=".iso" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities\FileAssociations" Name=".iso" Value="AirPack.Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\.cab\OpenWithProgids" Name="AirPack.Archive" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Applications\airpack-app.exe\SupportedTypes" Name=".cab" Value="" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\AirPack\Capabilities\FileAssociations" Name=".cab" Value="AirPack.Archive" Type="string"/>
+          </Component>
           </Directory>
         </Directory>
       </Directory>
@@ -182,6 +257,7 @@
       <ComponentRef Id="LicenseApacheFile"/>
       <ComponentRef Id="ThirdPartyNoticesFile"/>
       <ComponentRef Id="ShellIntegration"/>
+      <ComponentRef Id="DefaultAppIntegration"/>
       <ComponentRef Id="StartMenu"/>
     </Feature>
 

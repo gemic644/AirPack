@@ -339,6 +339,14 @@ fn apply_with(
                     std::io::Error::other("could not replace the program"),
                 ));
             }
+            // Explorer keeps airpack_shell.dll loaded while its menu is in use, so the helper
+            // below cannot replace it after this process exits; replace it when Windows restarts.
+            #[cfg(windows)]
+            for (name, temp, final_path) in &deferred {
+                if name == "airpack_shell.dll" {
+                    schedule_replace_on_reboot(temp, final_path);
+                }
+            }
             let mut script = String::from("@echo off\r\nping -n 3 127.0.0.1 >nul\r\n");
             for (name, temp, final_path) in &deferred {
                 script.push_str(&format!(
@@ -370,6 +378,31 @@ fn apply_with(
         let _ = std::fs::remove_file(&artifact.path);
     }
     result
+}
+
+/// Schedules `from` to replace `to` when Windows restarts, for a file another process keeps
+/// open.
+#[cfg(windows)]
+fn schedule_replace_on_reboot(from: &Path, to: &Path) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MOVEFILE_DELAY_UNTIL_REBOOT, MOVEFILE_REPLACE_EXISTING, MoveFileExW,
+    };
+    let wide = |path: &Path| {
+        path.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>()
+    };
+    let (from, to) = (wide(from), wide(to));
+    // SAFETY: both strings are NUL-terminated and outlive the call.
+    unsafe {
+        let _ = MoveFileExW(
+            from.as_ptr(),
+            to.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT,
+        );
+    }
 }
 
 #[cfg(test)]
