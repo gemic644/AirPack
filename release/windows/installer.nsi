@@ -5,7 +5,6 @@ ManifestDPIAware true
 SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
-!include "Win/RestartManager.nsh"
 
 Name "AirPack"
 OutFile "${OUT_FILE}"
@@ -20,7 +19,26 @@ VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "AirPack contributors"
 
 Var RmSession
+Var RmStatus
 Var RebootNeeded
+
+; Starts a Restart Manager session. The header with these wrappers is not part of every NSIS
+; installation, so the calls are kept here.
+!macro RestartManagerStart
+  System::Call 'RSTRTMGR::RmStartSession(*i-1s, i0, w)i.s'
+  Pop $RmStatus
+  StrCmp $RmStatus "0" rm_start_ok
+  Pop $RmSession
+  StrCpy $RmSession ""
+  Goto rm_start_done
+  rm_start_ok:
+  Pop $RmSession
+  rm_start_done:
+!macroend
+
+!macro RestartManagerRegisterFile PATH
+  System::Call 'RSTRTMGR::RmRegisterResources(i$RmSession,i1,*ws,i0,p0,i0,p0)i.r0' "${PATH}"
+!macroend
 
 ; Replaces a program file. Explorer keeps airpack_shell.dll loaded while its context menu is in
 ; use, and a running AirPack holds its own executables, so a locked file is staged as .new and
@@ -62,18 +80,18 @@ Section "AirPack" SEC_MAIN
   ; Ask the processes using the installed files (Explorer for the shell extension, AirPack
   ; itself if it is open) to close before replacing them; Restart Manager starts them again
   ; once the new files are in place.
-  !insertmacro RestartManager_StartSession $RmSession
+  !insertmacro RestartManagerStart
   ${If} $RmSession != ""
     ${If} ${FileExists} "$INSTDIR\airpack.exe"
-      !insertmacro RestartManager_RegisterFile $RmSession "$INSTDIR\airpack.exe"
+      !insertmacro RestartManagerRegisterFile "$INSTDIR\airpack.exe"
     ${EndIf}
     ${If} ${FileExists} "$INSTDIR\airpack-app.exe"
-      !insertmacro RestartManager_RegisterFile $RmSession "$INSTDIR\airpack-app.exe"
+      !insertmacro RestartManagerRegisterFile "$INSTDIR\airpack-app.exe"
     ${EndIf}
     ${If} ${FileExists} "$INSTDIR\airpack_shell.dll"
-      !insertmacro RestartManager_RegisterFile $RmSession "$INSTDIR\airpack_shell.dll"
+      !insertmacro RestartManagerRegisterFile "$INSTDIR\airpack_shell.dll"
     ${EndIf}
-    !insertmacro RestartManager_Shutdown $RmSession
+    System::Call 'RSTRTMGR::RmShutdown(i$RmSession, i1, p0)'
   ${EndIf}
   !insertmacro InstallProgramFile "airpack.exe" cli
   !insertmacro InstallProgramFile "airpack-app.exe" gui
@@ -85,8 +103,8 @@ Section "AirPack" SEC_MAIN
   nsExec::ExecToLog '"$INSTDIR\airpack.exe" integrate'
   Pop $0
   ${If} $RmSession != ""
-    !insertmacro RestartManager_Restart $RmSession
-    !insertmacro RestartManager_EndSession $RmSession
+    System::Call 'RSTRTMGR::RmRestart(i$RmSession, i0, p0)'
+    System::Call 'RSTRTMGR::RmEndSession(i$RmSession)'
   ${EndIf}
   StrCmp $0 "0" integrate_ok
     MessageBox MB_ICONEXCLAMATION|MB_OK "AirPack could not register its shell integration. Run airpack integrate later from $INSTDIR."
