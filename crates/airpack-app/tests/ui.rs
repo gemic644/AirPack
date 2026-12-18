@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use airpack_app::settings::{Settings, ThemeChoice};
 use airpack_app::{AirPack, theme};
 use airpack_core::FormatId;
 use airpack_core::format::{self, CreateOptions, Source};
@@ -287,6 +288,155 @@ fn empty_snapshot() {
     h.frame();
     assert!(has_text(&h, "打开归档，或把文件拖进窗口"));
     snapshot(&h, "empty");
+}
+
+#[test]
+fn settings_snapshot() {
+    let mut h = Harness::with(
+        setup().size(1100.0, 720.0).theme(theme::light()),
+        AirPack::with_settings(
+            None,
+            Settings {
+                auto_update: false,
+                ..Default::default()
+            },
+            None,
+        ),
+    );
+    h.frame();
+    h.click(Role::Button, "设置");
+    h.frame();
+    assert!(h.find(Role::Dialog, "设置").is_some());
+    assert!(h.find(Role::Switch, "自动更新").is_some());
+    assert!(h.find(Role::Button, "检查更新").is_some());
+    snapshot(&h, "settings");
+}
+
+#[test]
+fn settings_page_changes_the_layout_and_is_saved() {
+    let (_tmp, archive) = fixture();
+    let config = tempfile::tempdir().unwrap();
+    let path = config.path().join("settings.json");
+    let mut h = Harness::with(
+        setup().size(1100.0, 720.0).theme(theme::light()),
+        AirPack::with_settings(
+            Some(archive),
+            Settings {
+                auto_update: false,
+                ..Default::default()
+            },
+            Some(path.clone()),
+        ),
+    );
+    wait(&mut h, |h| h.app.is_browsing());
+    h.frame();
+    assert!(has_text(&h, "格式"));
+    assert!(h.find(Role::TreeItem, "test.7z").is_some());
+    h.click(Role::Button, "设置");
+    h.frame();
+    h.click(Role::Switch, "显示文件夹树");
+    h.frame();
+    h.click(Role::Switch, "显示详细信息");
+    h.frame();
+    h.click(Role::RadioButton, "深色");
+    h.frame();
+    let saved = Settings::load(&path);
+    assert!(!saved.show_tree);
+    assert!(!saved.show_pane);
+    assert_eq!(saved.appearance, ThemeChoice::Dark);
+    h.click(Role::Button, "完成");
+    h.frame();
+    assert!(h.find(Role::Dialog, "设置").is_none());
+    assert!(h.find(Role::TreeItem, "test.7z").is_none());
+    assert!(!has_text(&h, "格式"));
+}
+
+#[test]
+fn checking_for_updates_offers_a_newer_release() {
+    let tmp = tempfile::tempdir().unwrap();
+    let manifest = tmp.path().join("manifest.json");
+    fs::write(
+        &manifest,
+        r#"{"version":"9999.1231.1","url":"AirPack.zip","sha256":"","notes":"修复若干问题"}"#,
+    )
+    .unwrap();
+    let mut h = Harness::with(
+        setup().size(1100.0, 720.0).theme(theme::light()),
+        AirPack::with_settings(
+            None,
+            Settings {
+                auto_update: false,
+                ..Default::default()
+            },
+            None,
+        )
+        .with_update_source(manifest.to_string_lossy().into_owned()),
+    );
+    h.frame();
+    h.click(Role::Button, "设置");
+    h.frame();
+    h.click(Role::Button, "检查更新");
+    wait(&mut h, |h| h.find(Role::Button, "立即更新").is_some());
+    assert!(has_text(&h, "发现新版本 9999.1231.1"));
+    assert!(has_text(&h, "修复若干问题"));
+}
+
+#[test]
+fn automatic_update_check_runs_on_start_when_enabled() {
+    let tmp = tempfile::tempdir().unwrap();
+    let manifest = tmp.path().join("manifest.json");
+    fs::write(
+        &manifest,
+        r#"{"version":"0.0.1","url":"AirPack.zip","sha256":""}"#,
+    )
+    .unwrap();
+    let mut h = Harness::with(
+        setup().size(1100.0, 720.0).theme(theme::light()),
+        AirPack::with_settings(None, Settings::default(), None)
+            .with_update_source(manifest.to_string_lossy().into_owned()),
+    );
+    h.frame();
+    h.click(Role::Button, "设置");
+    h.frame();
+    let up_to_date = format!("已是最新版本（{}）", env!("CARGO_PKG_VERSION"));
+    wait(&mut h, |h| has_text(h, &up_to_date));
+    assert!(has_text(&h, &up_to_date));
+}
+
+#[test]
+fn automatic_update_installs_a_newer_release_on_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let manifest = tmp.path().join("manifest.json");
+    fs::write(
+        &manifest,
+        format!(
+            r#"{{"version":"9999.1231.1","url":"AirPack.zip","sha256":"{}"}}"#,
+            "0".repeat(64)
+        ),
+    )
+    .unwrap();
+    let mut h = Harness::with(
+        setup().size(1100.0, 720.0).theme(theme::light()),
+        AirPack::with_settings(None, Settings::default(), None)
+            .with_update_source(manifest.to_string_lossy().into_owned()),
+    );
+    h.frame();
+    h.click(Role::Button, "设置");
+    h.frame();
+    wait(&mut h, |h| {
+        h.all(Role::Alert).iter().any(|alert| {
+            alert
+                .node
+                .value()
+                .is_some_and(|text| text.contains("安装更新失败"))
+        })
+    });
+    assert!(h.all(Role::Alert).iter().any(|alert| {
+        alert
+            .node
+            .value()
+            .is_some_and(|text| text.contains("安装更新失败"))
+    }));
 }
 
 #[test]

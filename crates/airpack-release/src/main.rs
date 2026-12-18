@@ -3,7 +3,7 @@
 //! `airpack-release sign <dist> --version <version>` signs every release asset with the
 //! unencrypted Ed25519 minisign secret key in `MINISIGN_SECRET_KEY`, writes `<file>.sha256`
 //! and `<file>.minisig`, and checks that the key matches the public keys compiled into
-//! `crates/airpack-cli/src/update.rs`. `verify` checks a directory the same way `airpack
+//! `crates/airpack-core/src/update.rs`. `verify` checks a directory the same way `airpack
 //! self-update` checks an update.
 
 use std::fs;
@@ -15,7 +15,7 @@ use base64::Engine as _;
 use minisign::{PublicKey, SecretKey, SignatureBox};
 use sha2::{Digest, Sha256};
 
-const DEFAULT_KEYS_FILE: &str = "crates/airpack-cli/src/update.rs";
+const DEFAULT_KEYS_FILE: &str = "crates/airpack-core/src/update.rs";
 const SIGNATURE_SUFFIX: &str = ".minisig";
 const SHA256_SUFFIX: &str = ".sha256";
 

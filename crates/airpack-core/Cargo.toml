@@ -23,6 +23,9 @@ sha1.workspace = true
 md-5.workspace = true
 crc32fast.workspace = true
 thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+minisign-verify.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -38,3 +41,4 @@ windows-sys = { version = "0.59", features = [
 
 [dev-dependencies]
 tempfile.workspace = true
+minisign.workspace = true

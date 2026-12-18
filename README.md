@@ -17,7 +17,7 @@
 | 自解压 | 把任意归档追加到程序副本后生成 `setup.exe`；双击后自动解压到程序旁的文件夹 |
 | 系统集成 | Windows 每用户右键菜单收在 “AirPack” 子菜单下（用 AirPack 打开、解压到...、解压到当前文件夹、解压到 “文件夹名”、添加到 7z/zip 归档，位于“显示更多选项”）；Linux 桌面项与 Nautilus 脚本 |
 | 安装 | `airpack install` 复制到每用户目录并注册集成；`airpack uninstall` 移除 |
-| 自更新 | `airpack self-update` 读取 JSON 清单，校验 SHA-256 与 minisign 签名后替换程序（本地文件或 HTTP，HTTP 依赖 curl） |
+| 自更新 | `airpack self-update` 读取 JSON 清单，校验 SHA-256 与 minisign 签名后替换程序（本地文件或 HTTP，HTTP 依赖 curl）；桌面界面在设置页中提供自动更新与手动检查更新 |
 | 加密 | 7z 使用 AES-256（密钥拉伸 2^19 轮，可选加密文件名）；zip 使用 AES-256（WinZip AE-2） |
 | 完整性 | `t` 读取每个条目并校验 CRC；RAR 由读取库校验 CRC32/BLAKE2sp |
 | 校验和 | `h` 支持 CRC-32、MD5、SHA-1、SHA-256（默认）、SHA-384、SHA-512 |
@@ -117,7 +117,9 @@ airpack-app archive.7z
 ```
 
 - Windows 上标题栏由程序自己绘制：左侧是图标和标题，右侧是最小化、最大化或还原、关闭；拖动空白处移动窗口，双击最大化或还原，右键显示系统菜单，与系统标题栏一致，对话框打开时仍可使用。其他平台使用系统标题栏。
-- 顶部工具栏：打开、解压到（旁边的箭头提供“解压到当前文件夹”“解压到 <归档名>”“解压所选”）、添加、新建 ｜ 删除、改名；右上角的“更多”里显示或隐藏文件夹树与详细信息、切换深色外观。
+- 顶部工具栏：打开、解压到（旁边的箭头提供“解压到当前文件夹”“解压到 <归档名>”“解压所选”）、添加、新建 ｜ 删除、改名；右上角的“更多”里显示或隐藏文件夹树与详细信息、切换深色外观，齿轮按钮（或 Ctrl+,）打开设置页。
+- 设置页：外观（跟随系统、浅色、深色）、显示文件夹树、显示详细信息、自动更新开关，以及当前版本、检查更新和立即更新；设置保存在 `%APPDATA%\AirPack\settings.json`（Windows）或 `$XDG_CONFIG_HOME/airpack/settings.json`（Linux，默认 `~/.config/airpack/settings.json`），可用 `AIRPACK_CONFIG_DIR` 覆盖目录。
+- 自动更新：默认开启。启动时读取 GitHub Release 的最新清单（Windows 为 `manifest.json`，Linux 为 `manifest-linux.json`），发现新版本后下载更新包，校验 SHA-256 与 minisign 签名，替换程序并自动重启；可在设置页关闭自动更新或手动检查，检查或安装失败的原因显示在设置页。
 - 路径栏：后退、前进、上一级、归档内面包屑、筛选框；鼠标侧键与 Alt+←/→ 同样后退前进。
 - 左侧文件夹树：归档内的目录，可拖动宽度，点击即跳转。
 - 表格：名称、大小、压缩后、类型、修改时间；列可排序、可拖动宽度；Ctrl/Shift 多选；点空白处取消选择。
@@ -187,7 +189,7 @@ airpack-app archive.7z
 comment 绑定文件名和版本。`airpack self-update` 会先核对 SHA-256 与签名，签名缺失或不匹配时
 不会写入任何文件。发布前需要在 GitHub 仓库 Secrets 中配置 `MINISIGN_SECRET_KEY`（minisign 私钥文件全文，可用
 `cargo run -p airpack-release -- keygen --secret-out <仓库外的路径>` 生成；对应公钥在
-`crates/airpack-cli/src/update.rs`），未配置时发布会在签名步骤失败。GitHub Release 同时附带
+`crates/airpack-core/src/update.rs`），未配置时发布会在签名步骤失败。GitHub Release 同时附带
 构建证明，可用 `gh attestation verify <文件> -R gemic644/AirPack` 核对来源。
 
 便携 zip 根目录包含程序、`airpack.ico`、`LICENSE-MIT`、`LICENSE-APACHE` 与
@@ -210,7 +212,7 @@ Linux 的 `.deb`、`.rpm`、Arch 包安装命令行与界面程序、桌面项�
 SmartScreen 提示，开启 Smart App Control 的 Windows 11 可能直接拦截，可通过 SHA-256、
 minisign 签名和 GitHub 构建证明确认文件完整性。
 
-手工校验 minisign 签名（公钥也可在 `crates/airpack-cli/src/update.rs` 查看）：
+手工校验 minisign 签名（公钥也可在 `crates/airpack-core/src/update.rs` 查看）：
 
 ```bash
 minisign -Vm AirPack-2026.1215.1-windows-x64-portable.zip -P RWQ4+JqaQvnHSLfcXQziz+I8fjZqVFj5qH7RBtGKumenV8IQLzHlJD/l

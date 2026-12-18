@@ -34,7 +34,7 @@
 
 发布前需要在 GitHub Secrets 中配置 `MINISIGN_SECRET_KEY`（minisign 私钥文件全文，可用
 `cargo run -p airpack-release -- keygen --secret-out <路径>` 生成）。对应公钥内置在
-`crates/airpack-cli/src/update.rs`，发布工作流用 `airpack-release sign` 签名并验证签名；Windows
+`crates/airpack-core/src/update.rs`，发布工作流用 `airpack-release sign` 签名并验证签名；Windows
 可执行文件不做 Authenticode 签名（与 Arke 当前做法一致），SmartScreen/Smart App Control 可能会
 提示或拦截。
 

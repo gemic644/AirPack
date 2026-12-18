@@ -11,7 +11,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use airpack_core::{Error, Result};
+use crate::{Error, Result};
 use minisign_verify::{PublicKey, Signature};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 const UPDATE_KEYS: [&str; 1] = ["RWQ4+JqaQvnHSLfcXQziz+I8fjZqVFj5qH7RBtGKumenV8IQLzHlJD/l"];
 
 /// One release, as published.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Manifest {
     /// Version being offered, for example `2026.1215.1`.
     pub version: String,
@@ -63,6 +63,23 @@ fn curl(url: &str, dest: Option<&Path>) -> Result<Vec<u8>> {
         )));
     }
     Ok(output.stdout)
+}
+
+/// The manifest URL of the latest release for this platform, or `None` where releases are not
+/// published.
+pub fn manifest_url() -> Option<&'static str> {
+    #[cfg(windows)]
+    {
+        Some("https://github.com/gemic644/AirPack/releases/latest/download/manifest.json")
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Some("https://github.com/gemic644/AirPack/releases/latest/download/manifest-linux.json")
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        None
+    }
 }
 
 /// Loads a manifest from a file path or an http(s) URL.

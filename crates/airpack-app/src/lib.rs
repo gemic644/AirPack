@@ -3,9 +3,11 @@
 #![warn(missing_docs)]
 
 mod jobs;
+pub mod settings;
 mod state;
 pub mod text;
 pub mod theme;
+mod updater;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -16,6 +18,7 @@ use std::time::Duration;
 use airpack_core::format::{Change, CreateOptions, ExtractOptions, ExtractReport, UpdateOptions};
 use airpack_core::model::EntryKind;
 use airpack_core::safety::Overwrite;
+use airpack_core::update::Manifest;
 use airpack_core::{Error, FormatId, Limits, Selection, Source, sources};
 #[cfg(windows)]
 use cpui::accesskit::Role;
@@ -25,8 +28,10 @@ use cpui::{
 };
 #[cfg(windows)]
 use cpui::{Place, Side, Widget};
+use settings::{Settings, ThemeChoice};
 use state::{Browser, Child, Totals, totals_of};
 use text::{size_text, time_text, totals_text};
+use updater::{UpdateDone, UpdateJob};
 
 /// The PNG of the application's icon.
 #[cfg(windows)]
@@ -79,16 +84,18 @@ const DIALOG_ERROR: &str = "error";
 const DIALOG_ADD: &str = "add to archive";
 const DIALOG_RENAME: &str = "rename entry";
 const DIALOG_DELETE: &str = "delete entries";
+const DIALOG_SETTINGS: &str = "settings";
 const ADD_FILES_KEY: &str = "add files";
 const ADD_FOLDER_KEY: &str = "add folder";
 /// Every dialog this app opens.
-const DIALOGS: [&str; 7] = [
+const DIALOGS: [&str; 8] = [
     DIALOG_PASSWORD,
     DIALOG_EXTRACT,
     DIALOG_CREATE,
     DIALOG_ADD,
     DIALOG_RENAME,
     DIALOG_DELETE,
+    DIALOG_SETTINGS,
     DIALOG_ERROR,
 ];
 
@@ -150,6 +157,22 @@ enum PreviewState {
     /// A short message instead of a preview.
     Notice(String),
     /// The preview failed.
+    Failed(String),
+}
+
+/// What the update check or installation is doing.
+enum UpdateState {
+    /// No check has run yet.
+    Idle,
+    /// The manifest is being read.
+    Checking,
+    /// The running version is the latest.
+    UpToDate,
+    /// A newer version is offered and waits for the user.
+    Available(Manifest),
+    /// The update is being downloaded, verified and installed.
+    Installing(Manifest),
+    /// The check or installation failed.
     Failed(String),
 }
 
@@ -256,6 +279,8 @@ enum Action {
     TogglePane,
     /// Switch between the light and the dark appearance.
     ToggleDark,
+    /// Open the settings page.
+    Settings,
 }
 
 /// Where the path bar's buttons go.
@@ -416,9 +441,21 @@ pub struct AirPack {
     menu_cell: Option<cpui::Id>,
     start: Option<PathBuf>,
     job_fraction: f32,
-    /// Whether the folder pane and the details pane are shown, and how wide each is.
-    show_tree: bool,
-    show_pane: bool,
+    /// The user's preferences, kept in `settings_path` when there is one.
+    settings: Settings,
+    /// Where the settings are written, or `None` when they are not kept.
+    settings_path: Option<PathBuf>,
+    /// Why saving the settings last failed, shown in the settings page.
+    settings_error: Option<String>,
+    /// Where update manifests are read from.
+    update_source: String,
+    /// What the update check or installation is doing.
+    update: UpdateState,
+    /// The background update job, while one runs.
+    update_job: Option<UpdateJob>,
+    /// Whether the launch check should start on the next frame.
+    auto_update_check: bool,
+    /// How wide the folder pane and the details pane are.
     tree_width: f32,
     pane_width: f32,
     /// The folders open in the tree.
@@ -487,6 +524,43 @@ pub struct AirPack {
 impl AirPack {
     /// Creates the app, optionally opening an archive given on the command line.
     pub fn new(start: Option<PathBuf>) -> Self {
+        Self::build(start, Settings::default(), None, false)
+    }
+
+    /// Creates the app with the settings kept in the default file, checking for updates on start
+    /// when the settings allow it.
+    pub fn open(start: Option<PathBuf>) -> Self {
+        let path = Settings::default_path();
+        let settings = path.as_deref().map(Settings::load).unwrap_or_default();
+        Self::build(start, settings, path, true)
+    }
+
+    /// Creates the app with the given settings, saved to `settings_path` when it is `Some`, and
+    /// checks for updates on start when the settings allow it.
+    pub fn with_settings(
+        start: Option<PathBuf>,
+        settings: Settings,
+        settings_path: Option<PathBuf>,
+    ) -> Self {
+        Self::build(start, settings, settings_path, true)
+    }
+
+    /// Uses `source`, a manifest path or URL, for update checks instead of the release URL.
+    pub fn with_update_source(mut self, source: impl Into<String>) -> Self {
+        self.update_source = source.into();
+        self
+    }
+
+    fn build(
+        start: Option<PathBuf>,
+        settings: Settings,
+        settings_path: Option<PathBuf>,
+        auto_check: bool,
+    ) -> Self {
+        let auto_update_check = auto_check && settings.auto_update;
+        let update_source = airpack_core::update::manifest_url()
+            .unwrap_or_default()
+            .to_string();
         Self {
             browser: None,
             screen: Screen::Empty,
@@ -526,8 +600,13 @@ impl AirPack {
             menu_cell: None,
             start,
             job_fraction: 0.0,
-            show_tree: true,
-            show_pane: true,
+            settings,
+            settings_path,
+            settings_error: None,
+            update_source,
+            update: UpdateState::Idle,
+            update_job: None,
+            auto_update_check,
             tree_width: TREE_WIDTH,
             pane_width: PANE_WIDTH,
             tree_open: BTreeSet::from([String::new()]),
@@ -564,6 +643,98 @@ impl AirPack {
             keyboard: None,
             #[cfg(windows)]
             title_pressed: false,
+        }
+    }
+
+    /// Saves the settings where they are kept, noting in the settings page why if that fails.
+    fn save_settings(&mut self) {
+        let Some(path) = self.settings_path.clone() else {
+            return;
+        };
+        match self.settings.save(&path) {
+            Ok(()) => self.settings_error = None,
+            Err(error) => self.settings_error = Some(format!("无法保存设置：{error}")),
+        }
+    }
+
+    /// Starts reading the update manifest on its own thread.
+    fn start_update_check(&mut self, ui: &mut Ui<'_>, auto: bool) {
+        if self.update_job.is_some() || self.update_source.is_empty() {
+            return;
+        }
+        self.update = UpdateState::Checking;
+        self.update_job = Some(updater::spawn_check(
+            self.update_source.clone(),
+            auto,
+            ui.waker(),
+        ));
+    }
+
+    /// Starts downloading, verifying and installing `manifest` on its own thread.
+    fn start_update_install(&mut self, ui: &mut Ui<'_>, manifest: Manifest) {
+        if self.update_job.is_some() {
+            return;
+        }
+        self.update = UpdateState::Installing(manifest.clone());
+        self.update_job = Some(updater::spawn_install(
+            manifest,
+            self.update_source.clone(),
+            ui.waker(),
+        ));
+    }
+
+    /// Takes in what the update job finished with, installing automatically what a launch check
+    /// found when automatic updates are on.
+    fn poll_update(&mut self, ui: &mut Ui<'_>) {
+        let received = match &self.update_job {
+            Some(job) => job.rx.try_recv(),
+            None => return,
+        };
+        match received {
+            Ok(UpdateDone::Checked { auto, result }) => {
+                self.update_job = None;
+                match result {
+                    Ok(manifest) => {
+                        if airpack_core::update::is_newer(
+                            &manifest.version,
+                            env!("CARGO_PKG_VERSION"),
+                        ) {
+                            if auto && self.settings.auto_update {
+                                self.start_update_install(ui, manifest);
+                            } else {
+                                self.update = UpdateState::Available(manifest);
+                            }
+                        } else {
+                            self.update = UpdateState::UpToDate;
+                        }
+                    }
+                    Err(error) => self.update = UpdateState::Failed(update_error(&error)),
+                }
+            }
+            Ok(UpdateDone::Installed { version, result }) => {
+                self.update_job = None;
+                match result {
+                    Ok(_) => {
+                        let _ = version;
+                        // The Windows update helper replaces the programs and starts the app
+                        // again once this one exits; elsewhere the new program is started here.
+                        #[cfg(not(windows))]
+                        if let Ok(exe) = std::env::current_exe() {
+                            let _ = std::process::Command::new(exe).spawn();
+                        }
+                        ui.close_window();
+                    }
+                    Err(error) => {
+                        self.update =
+                            UpdateState::Failed(format!("安装更新失败：{}", update_error(&error)));
+                    }
+                }
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                self.update_job = None;
+                self.update = UpdateState::Failed("更新任务异常结束".into());
+            }
         }
     }
 
@@ -1694,16 +1865,26 @@ impl AirPack {
             Action::OpenEntry => self.open_selected(waker),
             Action::SelectAll => self.select_all(),
             Action::CopyNames => self.copy_names(ui),
-            Action::ToggleTree => self.show_tree = !self.show_tree,
-            Action::TogglePane => self.show_pane = !self.show_pane,
+            Action::ToggleTree => {
+                self.settings.show_tree = !self.settings.show_tree;
+                self.save_settings();
+            }
+            Action::TogglePane => {
+                self.settings.show_pane = !self.settings.show_pane;
+                self.save_settings();
+            }
             Action::ToggleDark => {
                 let dark = ui.theme().is_dark();
-                ui.set_appearance(if dark {
-                    Appearance::Light
+                let next = if dark {
+                    ThemeChoice::Light
                 } else {
-                    Appearance::Dark
-                });
+                    ThemeChoice::Dark
+                };
+                self.settings.appearance = next;
+                ui.set_appearance(next.appearance());
+                self.save_settings();
             }
+            Action::Settings => ui.open_dialog(DIALOG_SETTINGS),
         }
         // A button or a menu of the toolbar used with the pointer hands the keyboard back to
         // the list, unless a dialog opened. One reached with the keyboard keeps it.
@@ -1768,13 +1949,13 @@ impl AirPack {
             .as_ref()
             .map(Browser::folder_name)
             .unwrap_or_default();
-        let accent = ui.theme().accent;
-        let (show_tree, show_pane, dark) = (self.show_tree, self.show_pane, ui.theme().is_dark());
+        let (show_tree, show_pane, dark) = (
+            self.settings.show_tree,
+            self.settings.show_pane,
+            ui.theme().is_dark(),
+        );
         self.popup_open = false;
         ui.row().w_fill().px(12).py(8).gap(4).children(|ui| {
-            ui.icon(IconName::Archive).size(20).text_color(accent);
-            ui.heading("AirPack");
-            ui.vertical_separator();
             if ui
                 .button("打开")
                 .icon(IconName::FolderOpen)
@@ -1927,6 +2108,16 @@ impl AirPack {
             self.popup_open |= chosen.is_some();
             if let Some(Some(action)) = chosen {
                 self.apply(action, ui);
+            }
+            if ui
+                .button("设置")
+                .icon(IconName::Gear)
+                .ghost()
+                .icon_only()
+                .tooltip("设置 (Ctrl+,)")
+                .clicked()
+            {
+                self.apply(Action::Settings, ui);
             }
         });
     }
@@ -2505,7 +2696,7 @@ impl AirPack {
 
     /// The folder tree beside the file list, with a draggable divider.
     fn file_area(&mut self, ui: &mut Ui<'_>, out: &mut TableOut) {
-        if self.show_tree {
+        if self.settings.show_tree {
             let mut width = self.tree_width;
             ui.resizable(&mut width)
                 .min(TREE_MIN)
@@ -2521,9 +2712,9 @@ impl AirPack {
 
     fn browser_area(&mut self, ui: &mut Ui<'_>) {
         let mut out = TableOut::default();
-        if self.show_pane {
+        if self.settings.show_pane {
             let mut width = self.pane_width;
-            let rest = if self.show_tree {
+            let rest = if self.settings.show_tree {
                 TREE_MIN + LIST_MIN + 5.0
             } else {
                 LIST_MIN
@@ -2957,6 +3148,10 @@ impl AirPack {
     /// The keys that stand in for the buttons. None of them act while a dialog or a menu is
     /// open, or while a text box has the keyboard.
     fn keys(&mut self, ui: &mut Ui<'_>) {
+        if !self.modal(ui) && command_key(ui, ',') {
+            ui.open_dialog(DIALOG_SETTINGS);
+            return;
+        }
         if self.menu_open || self.popup_open || self.modal(ui) || self.reloading {
             return;
         }
@@ -3039,6 +3234,7 @@ impl AirPack {
         self.add_dialog(ui);
         self.rename_dialog(ui);
         self.delete_dialog(ui);
+        self.settings_dialog(ui);
         self.error_dialog(ui);
         // Closing a dialog hands the keyboard back to the file list.
         if had && !self.modal(ui) && self.browser.is_some() {
@@ -3558,6 +3754,151 @@ impl AirPack {
         }
     }
 
+    fn settings_dialog(&mut self, ui: &mut Ui<'_>) {
+        if !ui.is_dialog_open(DIALOG_SETTINGS) {
+            return;
+        }
+        let auto_was = self.settings.auto_update;
+        let mut changed = false;
+        let mut check = false;
+        let mut install = false;
+        let mut close = false;
+        ui.dialog(DIALOG_SETTINGS).title("设置").children(|ui| {
+            ui.text("外观").font_semibold();
+            let appearance_changed = {
+                let choice = &mut self.settings.appearance;
+                ui.segmented(choice)
+                    .w_fill()
+                    .aria_label("外观")
+                    .children(|group| {
+                        group.item(ThemeChoice::System, "跟随系统");
+                        group.item(ThemeChoice::Light, "浅色");
+                        group.item(ThemeChoice::Dark, "深色");
+                    })
+            };
+            if appearance_changed {
+                ui.set_appearance(self.settings.appearance.appearance());
+                changed = true;
+            }
+            ui.separator();
+            ui.text("界面").font_semibold();
+            if ui
+                .switch(&mut self.settings.show_tree, "显示文件夹树")
+                .changed()
+            {
+                changed = true;
+            }
+            if ui
+                .switch(&mut self.settings.show_pane, "显示详细信息")
+                .changed()
+            {
+                changed = true;
+            }
+            ui.separator();
+            ui.text("更新").font_semibold();
+            ui.text(format!("当前版本：{}", env!("CARGO_PKG_VERSION")))
+                .muted()
+                .text_sm();
+            if ui
+                .switch(&mut self.settings.auto_update, "自动更新")
+                .changed()
+            {
+                changed = true;
+            }
+            ui.text("启动时自动检查更新，发现新版本后下载、校验并安装，完成后自动重启。")
+                .muted()
+                .text_sm();
+            let busy = matches!(
+                self.update,
+                UpdateState::Checking | UpdateState::Installing(_)
+            );
+            match &self.update {
+                UpdateState::Idle => {
+                    ui.text("尚未检查更新").muted().text_sm();
+                }
+                UpdateState::Checking => {
+                    ui.row().gap(8).children(|ui| {
+                        ui.spinner();
+                        ui.text("正在检查更新…").muted();
+                    });
+                }
+                UpdateState::UpToDate => {
+                    ui.text(format!("已是最新版本（{}）", env!("CARGO_PKG_VERSION")))
+                        .muted();
+                }
+                UpdateState::Available(manifest) => {
+                    ui.text(format!("发现新版本 {}", manifest.version))
+                        .font_semibold();
+                    if !manifest.notes.is_empty() {
+                        ui.text(&manifest.notes).muted().text_sm();
+                    }
+                }
+                UpdateState::Installing(manifest) => {
+                    ui.row().gap(8).children(|ui| {
+                        ui.spinner();
+                        ui.text(format!("正在下载并安装 {}…", manifest.version))
+                            .muted();
+                    });
+                }
+                UpdateState::Failed(error) => {
+                    ui.alert(error).danger();
+                }
+            }
+            ui.row().gap(8).children(|ui| {
+                let can_check = !busy && !self.update_source.is_empty();
+                if ui
+                    .button("检查更新")
+                    .icon(IconName::Refresh)
+                    .disabled(!can_check)
+                    .clicked()
+                {
+                    check = true;
+                }
+                if matches!(self.update, UpdateState::Available(_))
+                    && ui
+                        .button("立即更新")
+                        .primary()
+                        .icon(IconName::Download)
+                        .clicked()
+                {
+                    install = true;
+                }
+            });
+            if self.update_source.is_empty() {
+                ui.text("当前平台不支持自动更新。").muted().text_sm();
+            }
+            if let Some(error) = &self.settings_error {
+                ui.alert(error).danger();
+            }
+            ui.row().w_fill().gap(8).justify_end().children(|ui| {
+                if ui.button("完成").primary().clicked() {
+                    close = true;
+                }
+            });
+        });
+        if close || ui.dialog_dismissed(DIALOG_SETTINGS) {
+            ui.close_dialog(DIALOG_SETTINGS);
+        }
+        if changed {
+            self.save_settings();
+            if !auto_was
+                && self.settings.auto_update
+                && self.update_job.is_none()
+                && !self.update_source.is_empty()
+                && matches!(self.update, UpdateState::Idle | UpdateState::Failed(_))
+            {
+                self.start_update_check(ui, true);
+            }
+        }
+        if check {
+            self.start_update_check(ui, false);
+        }
+        if install && let UpdateState::Available(manifest) = &self.update {
+            let manifest = manifest.clone();
+            self.start_update_install(ui, manifest);
+        }
+    }
+
     fn error_dialog(&mut self, ui: &mut Ui<'_>) {
         let Some(text) = self.error.clone() else {
             return;
@@ -3867,6 +4208,13 @@ impl App for AirPack {
             // The framework's own text (Cancel, Clear, the titles of file dialogs) follows the
             // application's language.
             ui.set_locale(Locale::zh_cn());
+            ui.set_appearance(self.settings.appearance.appearance());
+        }
+        if self.auto_update_check {
+            self.auto_update_check = false;
+            if self.settings.auto_update {
+                self.start_update_check(ui, true);
+            }
         }
         let waker = ui.waker();
         if !self.sfx_checked {
@@ -3874,6 +4222,7 @@ impl App for AirPack {
             self.start_sfx(waker.clone());
         }
         self.poll_job(waker.clone());
+        self.poll_update(ui);
         self.poll_preview();
         self.poll_open();
         if let Some(end) = ui.input().drag_ended {
@@ -4033,7 +4382,7 @@ pub fn window_options() -> Options {
 
 /// Runs the application, opening `start` if the command line gave one.
 pub fn run(start: Option<PathBuf>) -> Result<(), cpui::Error> {
-    cpui::run(window_options(), AirPack::new(start))
+    cpui::run(window_options(), AirPack::open(start))
 }
 
 /// Whether Command (Control outside macOS) and `key` were pressed, and nothing has taken it.
@@ -4106,6 +4455,17 @@ fn message(e: &Error) -> String {
         Error::DuplicateNames => "归档里有重名条目，无法安全更新".into(),
         Error::UnsafePath(_) => "归档里有不安全的条目路径，已拒绝".into(),
         other => other.to_string(),
+    }
+}
+
+/// What to tell the user about a failed update check or installation.
+fn update_error(error: &Error) -> String {
+    match error {
+        Error::VerificationFailed(message) => format!("更新校验失败：{message}"),
+        Error::NotSupported(message) => format!("无法获取更新：{message}"),
+        Error::Corrupt(message) => format!("更新清单格式错误：{message}"),
+        Error::Io { path, source } => format!("无法访问 {}：{source}", path.display()),
+        other => format!("更新失败：{other}"),
     }
 }
 
