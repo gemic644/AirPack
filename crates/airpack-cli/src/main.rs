@@ -17,7 +17,6 @@
 use std::path::{Path, PathBuf};
 
 mod install;
-mod update;
 use std::process::ExitCode;
 
 use airpack_core::format::{
@@ -25,7 +24,7 @@ use airpack_core::format::{
 };
 use airpack_core::job::JobCtl;
 use airpack_core::model::EntryKind;
-use airpack_core::{Error, FormatId, checksum, limits::Limits, safety::Overwrite};
+use airpack_core::{Error, FormatId, checksum, limits::Limits, safety::Overwrite, update};
 
 const EXIT_OK: u8 = 0;
 const EXIT_WARNING: u8 = 1;
