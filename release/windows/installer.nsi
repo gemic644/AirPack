@@ -108,6 +108,11 @@ Section "AirPack" SEC_MAIN
   File "${SOURCE}LICENSE-MIT"
   File "${SOURCE}LICENSE-APACHE"
   File "${SOURCE}THIRD_PARTY_NOTICES.md"
+  ; Explorer may keep the fixed-name DLL loaded; this release's uniquely named copy is free
+  ; to write and is what the versioned shell classes are registered against.
+  ${IfNot} ${FileExists} "$INSTDIR\airpack_shell-${VERSION}.dll"
+    File "/oname=airpack_shell-${VERSION}.dll" "${SOURCE}airpack_shell.dll"
+  ${EndIf}
   nsExec::ExecToLog '"$INSTDIR\airpack.exe" integrate'
   Pop $0
   ${If} $RmSession != ""
@@ -147,6 +152,7 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\airpack.exe"
   Delete /REBOOTOK "$INSTDIR\airpack-app.exe"
   Delete /REBOOTOK "$INSTDIR\airpack_shell.dll"
+  Delete /REBOOTOK "$INSTDIR\airpack_shell-*.dll"
   Delete "$INSTDIR\airpack.ico"
   Delete "$INSTDIR\LICENSE-MIT"
   Delete "$INSTDIR\LICENSE-APACHE"

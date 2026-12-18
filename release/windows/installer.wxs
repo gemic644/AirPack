@@ -27,6 +27,7 @@
           </Component>
           <Component Id="AirpackShell" Guid="3E3F72A9-B401-4ECC-9A95-C5347E6E2DDD" Win64="yes">
             <File Id="AirpackShellDll" Name="airpack_shell.dll" Source="$(var.Source)\airpack_shell.dll" KeyPath="yes"/>
+            <File Id="AirpackShellVersioned" Name="airpack_shell-$(var.ReleaseVersion).dll" Source="$(var.Source)\airpack_shell.dll"/>
           </Component>
           <Component Id="IconFile" Guid="2EE2AECA-2B6D-40D8-8E11-ED83B004F132" Win64="yes">
             <File Id="AirpackIco" Name="airpack.ico" Source="$(var.Source)\airpack.ico" KeyPath="yes"/>
@@ -46,47 +47,47 @@
                ASCII labels are only the static fallback, since MSI codepage 1252 has no Chinese. -->
           <Component Id="ShellIntegration" Guid="*" Win64="yes">
             <!-- Open -->
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{d98085ce-41d0-4321-a8a4-448b759dc2a6}" Value="Open with AirPack" Type="string" KeyPath="yes"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{d98085ce-41d0-4321-a8a4-448b759dc2a6}\InprocServer32" Value="[#AirpackShellDll]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{d98085ce-41d0-4321-a8a4-448b759dc2a6}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidOpen)" Value="Open with AirPack" Type="string" KeyPath="yes"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidOpen)\InprocServer32" Value="[#AirpackShellVersioned]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidOpen)\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
             <!-- ExtractTo -->
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}" Value="Extract to..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}\InprocServer32" Value="[#AirpackShellDll]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{a2ff4b70-63ba-4cf7-81f6-ffe54892c88e}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidExtractTo)" Value="Extract to..." Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidExtractTo)\InprocServer32" Value="[#AirpackShellVersioned]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidExtractTo)\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
             <!-- ExtractHere -->
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{6150667a-9b39-4784-b74b-c70041a49430}" Value="Extract Here" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{6150667a-9b39-4784-b74b-c70041a49430}\InprocServer32" Value="[#AirpackShellDll]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{6150667a-9b39-4784-b74b-c70041a49430}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidExtractHere)" Value="Extract Here" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidExtractHere)\InprocServer32" Value="[#AirpackShellVersioned]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidExtractHere)\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
             <!-- ExtractToNamed -->
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{966aed94-6685-4b3c-a571-bb4af4eca184}" Value="Extract to Folder" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{966aed94-6685-4b3c-a571-bb4af4eca184}\InprocServer32" Value="[#AirpackShellDll]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{966aed94-6685-4b3c-a571-bb4af4eca184}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidExtractToNamed)" Value="Extract to Folder" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidExtractToNamed)\InprocServer32" Value="[#AirpackShellVersioned]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidExtractToNamed)\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
             <!-- Add7z -->
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{8438c444-7dc1-46d7-a698-e2aad9a536fe}" Value="Add to 7z Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{8438c444-7dc1-46d7-a698-e2aad9a536fe}\InprocServer32" Value="[#AirpackShellDll]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{8438c444-7dc1-46d7-a698-e2aad9a536fe}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidAdd7z)" Value="Add to 7z Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidAdd7z)\InprocServer32" Value="[#AirpackShellVersioned]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidAdd7z)\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
             <!-- AddZip -->
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{5e96449d-981d-4246-ae56-395eecc4135e}" Value="Add to zip Archive" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{5e96449d-981d-4246-ae56-395eecc4135e}\InprocServer32" Value="[#AirpackShellDll]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{5e96449d-981d-4246-ae56-395eecc4135e}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidAddZip)" Value="Add to zip Archive" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidAddZip)\InprocServer32" Value="[#AirpackShellVersioned]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidAddZip)\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
             <!-- Compress -->
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{9c1f5e2a-7b3d-4a6e-8f10-2d4c6b8e0a13}" Value="Add to Archive..." Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{9c1f5e2a-7b3d-4a6e-8f10-2d4c6b8e0a13}\InprocServer32" Value="[#AirpackShellDll]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{9c1f5e2a-7b3d-4a6e-8f10-2d4c6b8e0a13}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidCompress)" Value="Add to Archive..." Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidCompress)\InprocServer32" Value="[#AirpackShellVersioned]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidCompress)\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
             <!-- Archive menu -->
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Value="AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{23273a81-8ecf-4365-9ff1-879d62a8ceb0}\InprocServer32" Value="[#AirpackShellDll]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{23273a81-8ecf-4365-9ff1-879d62a8ceb0}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidMenuFile)" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidMenuFile)\InprocServer32" Value="[#AirpackShellVersioned]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidMenuFile)\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
             <!-- Directory menu -->
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{a2351a77-cc42-4179-8f84-843cb531a573}" Value="AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{a2351a77-cc42-4179-8f84-843cb531a573}\InprocServer32" Value="[#AirpackShellDll]" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\{a2351a77-cc42-4179-8f84-843cb531a573}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidMenuDirectory)" Value="AirPack" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidMenuDirectory)\InprocServer32" Value="[#AirpackShellVersioned]" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\CLSID\$(var.GuidMenuDirectory)\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string"/>
             <RegistryValue Root="HKCU" Key="Software\Classes\*\shell\AirPack" Value="AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\*\shell\AirPack" Name="ExplorerCommandHandler" Value="{23273a81-8ecf-4365-9ff1-879d62a8ceb0}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\*\shell\AirPack" Name="ExplorerCommandHandler" Value="$(var.GuidMenuFile)" Type="string"/>
             <RegistryValue Root="HKCU" Key="Software\Classes\*\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
             <RegistryValue Root="HKCU" Key="Software\Classes\*\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
             <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\AirPack" Value="AirPack" Type="string"/>
-            <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\AirPack" Name="ExplorerCommandHandler" Value="{a2351a77-cc42-4179-8f84-843cb531a573}" Type="string"/>
+            <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\AirPack" Name="ExplorerCommandHandler" Value="$(var.GuidMenuDirectory)" Type="string"/>
             <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\AirPack" Name="CommandStateSync" Value="airpack" Type="string"/>
             <RegistryValue Root="HKCU" Key="Software\Classes\Directory\shell\AirPack" Name="Icon" Value="[#AirpackGuiExe]" Type="string"/>
           </Component>
