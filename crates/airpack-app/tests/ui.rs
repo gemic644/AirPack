@@ -357,6 +357,10 @@ fn settings_snapshot() {
     assert!(h.find(Role::Dialog, "设置").is_some());
     assert!(h.find(Role::Switch, "自动更新").is_some());
     assert!(h.find(Role::Button, "检查更新").is_some());
+    assert_eq!(
+        h.only(Role::TextInput).node.value(),
+        Some("https://gh-proxy.org/")
+    );
     snapshot(&h, "settings");
 }
 
@@ -382,6 +386,11 @@ fn settings_page_changes_the_layout_and_is_saved() {
     assert!(h.find(Role::TreeItem, "test.7z").is_some());
     h.click(Role::Button, "设置");
     h.frame();
+    let proxy_input = h.only(Role::TextInput).center();
+    h.click_at(proxy_input);
+    h.shortcut(Shortcut::command('a'));
+    h.type_text("https://proxy.example/");
+    h.frame();
     h.click(Role::Switch, "显示文件夹树");
     h.frame();
     h.click(Role::Switch, "显示详细信息");
@@ -392,6 +401,7 @@ fn settings_page_changes_the_layout_and_is_saved() {
     assert!(!saved.show_tree);
     assert!(!saved.show_pane);
     assert_eq!(saved.appearance, ThemeChoice::Dark);
+    assert_eq!(saved.github_proxy, "https://proxy.example/");
     h.click(Role::Button, "完成");
     h.frame();
     assert!(h.find(Role::Dialog, "设置").is_none());
