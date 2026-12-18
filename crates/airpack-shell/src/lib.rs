@@ -144,6 +144,53 @@ pub fn spec(kind: CommandKind) -> &'static CommandSpec {
         .expect("every CommandKind has a spec")
 }
 
+/// The 48-bit suffix identifying a release in its CLSIDs, packed from `YYYY.MMDD.N`.
+pub fn version_bits(version: &str) -> u128 {
+    let mut parts = version.split('.');
+    let mut next = || {
+        parts
+            .next()
+            .and_then(|part| part.trim().trim_start_matches('v').parse::<u128>().ok())
+            .unwrap_or(0)
+            & 0xffff
+    };
+    let year = next();
+    let month_day = next();
+    let sequence = next();
+    (year << 32) | (month_day << 16) | sequence
+}
+
+/// A menu's CLSID for `version`: its fresh class id so Explorer does not reuse a loaded older
+/// release after an update.
+pub fn menu_guid_for(scope: Scope, version: &str) -> u128 {
+    (menu(scope).guid & !0xffff_ffff_ffff) | version_bits(version)
+}
+
+/// A command's CLSID for `version`.
+pub fn command_guid_for(kind: CommandKind, version: &str) -> u128 {
+    (spec(kind).guid & !0xffff_ffff_ffff) | version_bits(version)
+}
+
+/// The current release's menu CLSID for `scope`.
+pub fn menu_guid(scope: Scope) -> u128 {
+    menu_guid_for(scope, env!("CARGO_PKG_VERSION"))
+}
+
+/// The current release's command CLSID for `kind`.
+pub fn command_guid(kind: CommandKind) -> u128 {
+    command_guid_for(kind, env!("CARGO_PKG_VERSION"))
+}
+
+/// The filename of the current release's shell extension DLL.
+pub fn dll_name() -> String {
+    dll_name_for(env!("CARGO_PKG_VERSION"))
+}
+
+/// The filename of `version`'s shell extension DLL.
+pub fn dll_name_for(version: &str) -> String {
+    format!("airpack_shell-{version}.dll")
+}
+
 /// Formats a class id as the braced string Windows registry expects.
 pub fn clsid_text(guid: u128) -> String {
     format!(
@@ -207,6 +254,7 @@ pub mod win {
     use std::path::{Path, PathBuf};
     use std::ptr::null_mut;
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicIsize, Ordering};
 
     use windows::Win32::Foundation::{E_INVALIDARG, E_NOTIMPL, E_POINTER, HMODULE, S_FALSE, S_OK};
     use windows::Win32::System::Com::{
@@ -220,7 +268,10 @@ pub mod win {
     };
     use windows::core::{BOOL, GUID, HRESULT, IUnknown, Interface, PCWSTR, PWSTR, Ref, implement};
 
-    use super::{COMMANDS, CommandKind, MENUS, Scope, archive_stem, is_archive, menu, spec};
+    use super::{
+        COMMANDS, CommandKind, MENUS, Scope, archive_stem, command_guid, is_archive, menu,
+        menu_guid, spec,
+    };
 
     fn dup(text: &str) -> windows::core::Result<PWSTR> {
         let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
@@ -425,12 +476,39 @@ pub mod win {
         Item(CommandKind),
     }
 
+    /// Live COM objects in this DLL, so `DllCanUnloadNow` can let Explorer unload an old copy
+    /// once the menu closes instead of pinning it for the life of the process.
+    static LIVE_OBJECTS: AtomicIsize = AtomicIsize::new(0);
+
+    struct Live;
+
+    impl Live {
+        fn new() -> Self {
+            LIVE_OBJECTS.fetch_add(1, Ordering::SeqCst);
+            Self
+        }
+    }
+
+    impl Drop for Live {
+        fn drop(&mut self) {
+            LIVE_OBJECTS.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
     #[implement(IExplorerCommand)]
     struct Command {
         role: Role,
+        _live: Live,
     }
 
     impl Command {
+        fn new(role: Role) -> Self {
+            Self {
+                role,
+                _live: Live::new(),
+            }
+        }
+
         fn title(&self, items: Ref<IShellItemArray>) -> windows::core::Result<PWSTR> {
             match self.role {
                 Role::Menu(scope) => dup(menu(scope).title),
@@ -447,8 +525,8 @@ pub mod win {
 
         fn canonical_name(&self) -> u128 {
             match self.role {
-                Role::Menu(scope) => menu(scope).guid,
-                Role::Item(kind) => spec(kind).guid,
+                Role::Menu(scope) => menu_guid(scope),
+                Role::Item(kind) => command_guid(kind),
             }
         }
     }
@@ -498,11 +576,7 @@ pub mod win {
             match self.role {
                 Role::Menu(_) => {
                     let kinds = COMMANDS.iter().map(|spec| spec.kind).collect();
-                    Ok(SubCommands {
-                        kinds,
-                        index: Mutex::new(0),
-                    }
-                    .into())
+                    Ok(SubCommands::new(kinds, 0).into())
                 }
                 Role::Item(_) => Err(E_NOTIMPL.into()),
             }
@@ -513,6 +587,17 @@ pub mod win {
     struct SubCommands {
         kinds: Vec<CommandKind>,
         index: Mutex<usize>,
+        _live: Live,
+    }
+
+    impl SubCommands {
+        fn new(kinds: Vec<CommandKind>, index: usize) -> Self {
+            Self {
+                kinds,
+                index: Mutex::new(index),
+                _live: Live::new(),
+            }
+        }
     }
 
     #[allow(non_snake_case)]
@@ -533,10 +618,7 @@ pub mod win {
                     let Some(&kind) = self.kinds.get(*index) else {
                         break;
                     };
-                    let command: IExplorerCommand = Command {
-                        role: Role::Item(kind),
-                    }
-                    .into();
+                    let command: IExplorerCommand = Command::new(Role::Item(kind)).into();
                     unsafe { puicommand.add(fetched as usize).write(Some(command)) };
                     *index += 1;
                     fetched += 1;
@@ -570,17 +652,23 @@ pub mod win {
                 .index
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            Ok(SubCommands {
-                kinds: self.kinds.clone(),
-                index: Mutex::new(index),
-            }
-            .into())
+            Ok(SubCommands::new(self.kinds.clone(), index).into())
         }
     }
 
     #[implement(IClassFactory)]
     struct Factory {
         role: Role,
+        _live: Live,
+    }
+
+    impl Factory {
+        fn new(role: Role) -> Self {
+            Self {
+                role,
+                _live: Live::new(),
+            }
+        }
     }
 
     #[allow(non_snake_case)]
@@ -597,7 +685,7 @@ pub mod win {
             if riid.is_null() || object.is_null() {
                 return Err(E_INVALIDARG.into());
             }
-            let command: IExplorerCommand = Command { role: self.role }.into();
+            let command: IExplorerCommand = Command::new(self.role).into();
             unsafe { command.query(riid, object) }.ok()
         }
 
@@ -626,25 +714,29 @@ pub mod win {
         }
         let role = MENUS
             .iter()
-            .find(|menu| unsafe { *clsid } == GUID::from_u128(menu.guid))
+            .find(|menu| unsafe { *clsid } == GUID::from_u128(menu_guid(menu.scope)))
             .map(|menu| Role::Menu(menu.scope))
             .or_else(|| {
                 COMMANDS
                     .iter()
-                    .find(|spec| unsafe { *clsid } == GUID::from_u128(spec.guid))
+                    .find(|spec| unsafe { *clsid } == GUID::from_u128(command_guid(spec.kind)))
                     .map(|spec| Role::Item(spec.kind))
             });
         let Some(role) = role else {
             return HRESULT(0x8004_0111u32 as i32); // CLASS_E_CLASSNOTAVAILABLE
         };
-        let factory: IClassFactory = Factory { role }.into();
+        let factory: IClassFactory = Factory::new(role).into();
         unsafe { factory.query(riid, object) }
     }
 
-    /// COM entry point: the DLL stays loaded for the life of the shell process.
+    /// COM entry point: the DLL can unload when no command objects are alive.
     #[unsafe(no_mangle)]
     pub extern "system" fn DllCanUnloadNow() -> HRESULT {
-        HRESULT(1) // S_FALSE
+        if LIVE_OBJECTS.load(Ordering::SeqCst) == 0 {
+            S_OK
+        } else {
+            S_FALSE
+        }
     }
 
     #[cfg(test)]
@@ -686,14 +778,11 @@ pub mod win {
 
         #[test]
         fn file_menu_lists_every_command() {
-            let command: IExplorerCommand = Command {
-                role: Role::Menu(Scope::File),
-            }
-            .into();
+            let command: IExplorerCommand = Command::new(Role::Menu(Scope::File)).into();
             assert_eq!(title(&command), crate::MENU_TITLE);
             assert_eq!(
                 unsafe { command.GetCanonicalName() }.unwrap(),
-                GUID::from_u128(menu(Scope::File).guid)
+                GUID::from_u128(menu_guid(Scope::File))
             );
             let items = children(&command);
             let titles: Vec<String> = items.iter().map(title).collect();
@@ -716,13 +805,13 @@ pub mod win {
             assert_eq!(
                 names,
                 [
-                    GUID::from_u128(spec(CommandKind::Open).guid),
-                    GUID::from_u128(spec(CommandKind::ExtractTo).guid),
-                    GUID::from_u128(spec(CommandKind::ExtractHere).guid),
-                    GUID::from_u128(spec(CommandKind::ExtractToNamed).guid),
-                    GUID::from_u128(spec(CommandKind::Add7z).guid),
-                    GUID::from_u128(spec(CommandKind::AddZip).guid),
-                    GUID::from_u128(spec(CommandKind::Compress).guid),
+                    GUID::from_u128(command_guid(CommandKind::Open)),
+                    GUID::from_u128(command_guid(CommandKind::ExtractTo)),
+                    GUID::from_u128(command_guid(CommandKind::ExtractHere)),
+                    GUID::from_u128(command_guid(CommandKind::ExtractToNamed)),
+                    GUID::from_u128(command_guid(CommandKind::Add7z)),
+                    GUID::from_u128(command_guid(CommandKind::AddZip)),
+                    GUID::from_u128(command_guid(CommandKind::Compress)),
                 ]
             );
             for item in &items {
@@ -733,10 +822,7 @@ pub mod win {
 
         #[test]
         fn directory_menu_lists_the_same_commands() {
-            let command: IExplorerCommand = Command {
-                role: Role::Menu(Scope::Directory),
-            }
-            .into();
+            let command: IExplorerCommand = Command::new(Role::Menu(Scope::Directory)).into();
             assert_eq!(title(&command), crate::MENU_TITLE);
             let items = children(&command);
             let titles: Vec<String> = items.iter().map(title).collect();
@@ -764,10 +850,7 @@ pub mod win {
 
         #[test]
         fn enumerator_can_skip_copy_and_reset() {
-            let command: IExplorerCommand = Command {
-                role: Role::Menu(Scope::File),
-            }
-            .into();
+            let command: IExplorerCommand = Command::new(Role::Menu(Scope::File)).into();
             let enumerator = unsafe { command.EnumSubCommands() }.unwrap();
             let mut first = [None];
             assert_eq!(unsafe { enumerator.Next(&mut first, None) }, S_OK);
@@ -829,8 +912,12 @@ mod tests {
     fn class_ids_are_unique_and_braced() {
         let mut ids: Vec<String> = MENUS
             .iter()
-            .map(|menu| clsid_text(menu.guid))
-            .chain(COMMANDS.iter().map(|spec| clsid_text(spec.guid)))
+            .map(|menu| clsid_text(menu_guid(menu.scope)))
+            .chain(
+                COMMANDS
+                    .iter()
+                    .map(|spec| clsid_text(command_guid(spec.kind))),
+            )
             .collect();
         ids.sort();
         ids.dedup();
@@ -851,5 +938,20 @@ mod tests {
                 .iter()
                 .any(|spec| spec.kind == CommandKind::Compress)
         );
+    }
+
+    #[test]
+    fn release_version_changes_class_ids_and_dll_name() {
+        let bits = version_bits("2026.1218.7");
+        assert_eq!(bits, (2026 << 32) | (1218 << 16) | 7);
+        assert_ne!(
+            menu_guid_for(Scope::File, "2026.1218.6"),
+            menu_guid_for(Scope::File, "2026.1218.7")
+        );
+        assert_ne!(
+            command_guid_for(CommandKind::Compress, "2026.1218.6"),
+            command_guid_for(CommandKind::Compress, "2026.1218.7")
+        );
+        assert_eq!(dll_name_for("2026.1218.7"), "airpack_shell-2026.1218.7.dll");
     }
 }

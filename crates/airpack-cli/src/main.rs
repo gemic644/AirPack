@@ -948,11 +948,15 @@ mod shell {
     use std::path::{Path, PathBuf};
     use std::ptr::null_mut;
 
-    use airpack_shell::{ARCHIVE_EXTENSIONS, COMMANDS, MENUS, MenuSpec, Scope, clsid_text};
+    use airpack_shell::{
+        ARCHIVE_EXTENSIONS, COMMANDS, MENUS, MenuSpec, Scope, clsid_text, command_guid,
+        command_guid_for, dll_name, dll_name_for, menu_guid, menu_guid_for,
+    };
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
-        RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW,
+        HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
+        RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW,
+        RegSetValueExW,
     };
 
     /// The ProgID used for archives opened with AirPack.
@@ -1039,6 +1043,49 @@ mod shell {
             RegDeleteValueW(key, name_w.as_ptr());
             RegCloseKey(key);
         }
+    }
+
+    fn read_string(key_path: &str, name: &str) -> Option<String> {
+        let sub = wide(key_path);
+        let mut key: HKEY = null_mut();
+        let status =
+            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_READ, &mut key) };
+        if status != ERROR_SUCCESS {
+            return None;
+        }
+        let name_w = wide(name);
+        let mut len = 0u32;
+        let status = unsafe {
+            RegQueryValueExW(
+                key,
+                name_w.as_ptr(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                &mut len,
+            )
+        };
+        if status != ERROR_SUCCESS || len == 0 {
+            unsafe { RegCloseKey(key) };
+            return None;
+        }
+        let mut buffer = vec![0u16; (len as usize).div_ceil(2)];
+        let status = unsafe {
+            RegQueryValueExW(
+                key,
+                name_w.as_ptr(),
+                null_mut(),
+                null_mut(),
+                buffer.as_mut_ptr() as *mut u8,
+                &mut len,
+            )
+        };
+        unsafe { RegCloseKey(key) };
+        if status != ERROR_SUCCESS {
+            return None;
+        }
+        let text = String::from_utf16_lossy(&buffer);
+        Some(text.trim_end_matches('\0').to_string())
     }
 
     /// Registers AirPack as an app that can open archives, so Windows Settings > Default apps
@@ -1161,30 +1208,85 @@ mod shell {
             "Software\\Classes\\CLSID\\{}",
             clsid_text(0xeb04be15_1ecc_405f_a289_8b88619846d5)
         ));
+        // Releases before versioned CLSIDs registered the base class ids.
+        for menu in MENUS {
+            delete_tree(&format!(
+                "Software\\Classes\\CLSID\\{}",
+                clsid_text(menu.guid)
+            ));
+        }
+        for spec in COMMANDS {
+            delete_tree(&format!(
+                "Software\\Classes\\CLSID\\{}",
+                clsid_text(spec.guid)
+            ));
+        }
+    }
+
+    fn delete_version_classes(version: &str) {
+        for menu in MENUS {
+            delete_tree(&format!(
+                "Software\\Classes\\CLSID\\{}",
+                clsid_text(menu_guid_for(menu.scope, version))
+            ));
+        }
+        for spec in COMMANDS {
+            delete_tree(&format!(
+                "Software\\Classes\\CLSID\\{}",
+                clsid_text(command_guid_for(spec.kind, version))
+            ));
+        }
+    }
+
+    /// The versioned DLL next to the CLI, copying the fixed-name DLL into it when needed. A new
+    /// release's filename is free even while Explorer holds an older DLL loaded.
+    fn ensure_shell_dll(cli: &Path) -> io::Result<PathBuf> {
+        let fixed = cli.with_file_name("airpack_shell.dll");
+        let versioned = cli.with_file_name(dll_name());
+        if !versioned.exists() && fixed.exists() {
+            std::fs::copy(&fixed, &versioned)?;
+        }
+        if versioned.exists() {
+            Ok(versioned)
+        } else {
+            Ok(fixed)
+        }
     }
 
     pub fn integrate() -> io::Result<()> {
         let (cli, gui) = exe_paths();
-        let dll = cli.with_file_name("airpack_shell.dll");
+        let dll = ensure_shell_dll(&cli)?;
         remove_legacy();
+        if let Some(previous) = read_string("Software\\AirPack", "ShellVersion")
+            .filter(|version| version != env!("CARGO_PKG_VERSION"))
+        {
+            delete_version_classes(&previous);
+            let _ = std::fs::remove_file(cli.with_file_name(dll_name_for(&previous)));
+        }
         for menu in MENUS {
-            register_clsid(menu.guid, menu.title, &dll)?;
-            let clsid = clsid_text(menu.guid);
+            let guid = menu_guid(menu.scope);
+            register_clsid(guid, menu.title, &dll)?;
+            let clsid = clsid_text(guid);
             match menu.scope {
                 Scope::File => set_verb("Software\\Classes\\*", menu, &clsid, &gui)?,
                 Scope::Directory => set_verb("Software\\Classes\\Directory", menu, &clsid, &gui)?,
             }
         }
         for spec in COMMANDS {
-            register_clsid(spec.guid, spec.title, &dll)?;
+            register_clsid(command_guid(spec.kind), spec.title, &dll)?;
         }
         register_default_app(&gui)?;
+        set_string(
+            "Software\\AirPack",
+            "ShellVersion",
+            env!("CARGO_PKG_VERSION"),
+        )?;
         notify_associations_changed();
         Ok(())
     }
 
     pub fn unintegrate() -> io::Result<()> {
-        let (_, gui) = exe_paths();
+        let (cli, gui) = exe_paths();
         for menu in MENUS {
             match menu.scope {
                 Scope::File => delete_tree(&format!("Software\\Classes\\*\\shell\\{}", menu.verb)),
@@ -1197,15 +1299,20 @@ mod shell {
             }
             delete_tree(&format!(
                 "Software\\Classes\\CLSID\\{}",
-                clsid_text(menu.guid)
+                clsid_text(menu_guid(menu.scope))
             ));
         }
         for spec in COMMANDS {
             delete_tree(&format!(
                 "Software\\Classes\\CLSID\\{}",
-                clsid_text(spec.guid)
+                clsid_text(command_guid(spec.kind))
             ));
         }
+        if let Some(previous) = read_string("Software\\AirPack", "ShellVersion") {
+            delete_version_classes(&previous);
+            let _ = std::fs::remove_file(cli.with_file_name(dll_name_for(&previous)));
+        }
+        delete_value("Software\\AirPack", "ShellVersion");
         unregister_default_app(&gui);
         remove_legacy();
         notify_associations_changed();

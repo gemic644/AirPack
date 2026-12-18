@@ -445,6 +445,19 @@ fn apply_with(
                 std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o755))
                     .map_err(|e| Error::io(&temp, e))?;
             }
+            // The shell extension is also written under this release's unique name, which is
+            // free even while Explorer holds the previous release's DLL loaded; the update
+            // helper runs `airpack integrate` below to register it.
+            #[cfg(windows)]
+            if name == "airpack_shell.dll"
+                && let Some(versioned) = versioned_shell_name(manifest.version.trim())
+            {
+                let path = target.join(versioned);
+                if !path.exists() {
+                    std::fs::write(&path, &data).map_err(|e| Error::io(&path, e))?;
+                    written.push(path);
+                }
+            }
             staged.push((name, temp));
         }
         let has_cli = staged.iter().any(|(name, _)| name == wanted[0]);
@@ -488,7 +501,8 @@ fn apply_with(
                 let _ = name;
             }
             script.push_str(&format!(
-                "start \"\" \"{}\"\r\ndel \"%~f0\"\r\n",
+                "\"{}\" integrate\r\nstart \"\" \"{}\"\r\ndel \"%~f0\"\r\n",
+                target.join(wanted[0]).display(),
                 target.join(wanted[1]).display()
             ));
             let helper = target.join("airpack-update.cmd");
@@ -509,6 +523,17 @@ fn apply_with(
         let _ = std::fs::remove_file(&artifact.path);
     }
     result
+}
+
+/// The versioned shell extension filename for a release, or `None` when `version` is not a
+/// plain version string.
+#[cfg(windows)]
+fn versioned_shell_name(version: &str) -> Option<String> {
+    (!version.is_empty()
+        && version
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_')))
+    .then(|| format!("airpack_shell-{version}.dll"))
 }
 
 /// Schedules `from` to replace `to` when Windows restarts, for a file another process keeps

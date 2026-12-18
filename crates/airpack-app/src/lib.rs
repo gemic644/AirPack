@@ -4616,14 +4616,83 @@ pub fn window_options() -> Options {
         .decorations(!cfg!(windows))
 }
 
+/// The current release's file-menu CLSID, matching `airpack_shell::menu_guid(Scope::File)`.
+#[cfg(windows)]
+fn shell_menu_guid() -> String {
+    let mut parts = env!("CARGO_PKG_VERSION").split('.');
+    let mut next = || {
+        parts
+            .next()
+            .and_then(|part| part.parse::<u128>().ok())
+            .unwrap_or(0)
+            & 0xffff
+    };
+    let bits = (next() << 32) | (next() << 16) | next();
+    format!("{{23273a81-8ecf-4365-9ff1-{bits:012x}}}")
+}
+
+/// After an update that could not register the new shell classes itself (older releases did not
+/// run `airpack integrate` during self-update), the versioned classes are missing while the
+/// pre-versioned ones remain; run the sibling CLI to register the current release.
+#[cfg(windows)]
+fn repair_shell_integration() {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, KEY_READ, RegCloseKey, RegOpenKeyExW,
+    };
+
+    fn exists(key: &str) -> bool {
+        let wide = |text: &str| {
+            std::ffi::OsStr::new(text)
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect::<Vec<u16>>()
+        };
+        let sub = wide(key);
+        let mut handle = std::ptr::null_mut();
+        let status =
+            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_READ, &mut handle) };
+        if status == 0 {
+            unsafe { RegCloseKey(handle) };
+            true
+        } else {
+            false
+        }
+    }
+
+    let Some(cli) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("airpack.exe")))
+        .filter(|cli| cli.exists())
+    else {
+        return;
+    };
+    if cli.with_file_name("airpack_shell.dll.new").exists() {
+        return;
+    }
+    let current = format!("Software\\Classes\\CLSID\\{}", shell_menu_guid());
+    let old = "Software\\Classes\\CLSID\\{23273a81-8ecf-4365-9ff1-879d62a8ceb0}";
+    if !exists(&current) && exists(old) {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new(cli)
+            .arg("integrate")
+            .creation_flags(0x0800_0000)
+            .spawn();
+    }
+}
+
 /// Runs the application, opening `start` if the command line gave one.
 pub fn run(start: Option<PathBuf>) -> Result<(), cpui::Error> {
+    #[cfg(windows)]
+    repair_shell_integration();
     cpui::run(window_options(), AirPack::open(start))
 }
 
 /// Runs the application from its command line arguments: either `--compress <paths...>` to open
 /// the compression panel, or an archive path to open.
 pub fn run_with_args(args: Vec<PathBuf>) -> Result<(), cpui::Error> {
+    #[cfg(windows)]
+    repair_shell_integration();
     let mut args = args.into_iter();
     let first = args.next();
     let app = if first.as_deref() == Some(Path::new("--compress")) {

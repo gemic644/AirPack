@@ -123,7 +123,35 @@ $msiVersion = "$major.$month.$($day * 2048 + $sequence)"
 $msi = Join-Path $dist "$stem.msi"
 Remove-Item -Force $msi -ErrorAction SilentlyContinue
 $wixobj = Join-Path $stage "installer.wixobj"
-& (Join-Path $wix "candle.exe") -nologo -ext WixUIExtension -arch x64 "-dVersion=$msiVersion" "-dSource=$stage" -out $wixobj (Join-Path $PSScriptRoot "installer.wxs")
+# Shell classes are versioned so Explorer loads this release's DLL beside an older loaded one.
+# Keep these base class ids in sync with crates/airpack-shell/src/lib.rs.
+function New-VersionedClsid([string]$BaseGuid, [uint64]$Bits) {
+    $hex = $BaseGuid.Replace('-', '').ToLowerInvariant()
+    $all = $hex.Substring(0, 20) + $Bits.ToString('x12')
+    return "{$($all.Substring(0,8))-$($all.Substring(8,4))-$($all.Substring(12,4))-$($all.Substring(16,4))-$($all.Substring(20,12))}"
+}
+$versionBits = ([uint64]$year -shl 32) -bor ([uint64]$monthDay -shl 16) -bor [uint64]$sequence
+$baseGuids = @{
+    GuidOpen = 'd98085ce-41d0-4321-a8a4-448b759dc2a6'
+    GuidExtractTo = 'a2ff4b70-63ba-4cf7-81f6-ffe54892c88e'
+    GuidExtractHere = '6150667a-9b39-4784-b74b-c70041a49430'
+    GuidExtractToNamed = '966aed94-6685-4b3c-a571-bb4af4eca184'
+    GuidAdd7z = '8438c444-7dc1-46d7-a698-e2aad9a536fe'
+    GuidAddZip = '5e96449d-981d-4246-ae56-395eecc4135e'
+    GuidCompress = '9c1f5e2a-7b3d-4a6e-8f10-2d4c6b8e0a13'
+    GuidMenuFile = '23273a81-8ecf-4365-9ff1-879d62a8ceb0'
+    GuidMenuDirectory = 'a2351a77-cc42-4179-8f84-843cb531a573'
+}
+$candleArgs = @(
+    '-nologo', '-ext', 'WixUIExtension', '-arch', 'x64',
+    "-dVersion=$msiVersion", "-dReleaseVersion=$Version", "-dSource=$stage", '-out', $wixobj
+)
+foreach ($name in $baseGuids.Keys) {
+    $guid = New-VersionedClsid $baseGuids[$name] $versionBits
+    $candleArgs += "-d${name}=$guid"
+}
+$candleArgs += (Join-Path $PSScriptRoot "installer.wxs")
+& (Join-Path $wix "candle.exe") @candleArgs
 if ($LASTEXITCODE -ne 0) { throw "candle failed with $LASTEXITCODE" }
 & (Join-Path $wix "light.exe") -nologo -ext WixUIExtension -sice:ICE38 -sice:ICE64 -out $msi $wixobj
 if ($LASTEXITCODE -ne 0) { throw "light failed with $LASTEXITCODE" }
@@ -132,7 +160,7 @@ Remove-Item -Force ([IO.Path]::ChangeExtension($msi, ".wixpdb")) -ErrorAction Si
 
 if ($Verify) {
     $integrationKey = "HKCU:\Software\Classes\*\shell\AirPack"
-    $requiredFiles = @("airpack.exe", "airpack-app.exe", "airpack_shell.dll", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md")
+    $requiredFiles = @("airpack.exe", "airpack-app.exe", "airpack_shell.dll", "airpack_shell-$Version.dll", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md")
 
     # NSIS silent install, integration check and silent uninstall.
     $nsisDir = Join-Path $env:TEMP "AirPack NSIS Test"
