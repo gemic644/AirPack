@@ -15,15 +15,15 @@
 | 更新 | 向 zip、7z、tar 系列添加、替换、删除、重命名条目 |
 | 分卷 | 创建 `name.7z.001` 等分卷；读取时给 `.001` 即自动合并（仅命令行，桌面界面不合并分卷） |
 | 自解压 | 把任意归档追加到程序副本后生成 `setup.exe`；双击后自动解压到程序旁的文件夹 |
-| 系统集成 | Windows 每用户右键菜单（用 AirPack 打开、解压到...、解压到当前文件夹、解压到 “文件夹名”、测试归档、添加到 7z/zip 归档，位于“显示更多选项”）；Linux 桌面项与 Nautilus 脚本 |
+| 系统集成 | Windows 每用户右键菜单收在 “AirPack” 子菜单下（用 AirPack 打开、解压到...、解压到当前文件夹、解压到 “文件夹名”、添加到 7z/zip 归档，位于“显示更多选项”）；Linux 桌面项与 Nautilus 脚本 |
 | 安装 | `airpack install` 复制到每用户目录并注册集成；`airpack uninstall` 移除 |
 | 自更新 | `airpack self-update` 读取 JSON 清单，校验 SHA-256 与 minisign 签名后替换程序（本地文件或 HTTP，HTTP 依赖 curl） |
 | 加密 | 7z 使用 AES-256（密钥拉伸 2^19 轮，可选加密文件名）；zip 使用 AES-256（WinZip AE-2） |
 | 完整性 | `t` 读取每个条目并校验 CRC；RAR 由读取库校验 CRC32/BLAKE2sp |
 | 校验和 | `h` 支持 CRC-32、MD5、SHA-1、SHA-256（默认）、SHA-384、SHA-512 |
 | 安全 | 条目路径校验、禁止符号链接穿越、解压限额、原子替换、写后核对 |
-| 界面 | 打开/浏览归档、目录树、筛选、排序、进入目录、解压（对话框与一键）、新建、追加、删除、重命名、测试、进度与取消、右键菜单与快捷键、深色模式 |
-| 预览与打开 | 常驻的详细信息面板显示所选条目的属性，选中单个文件时预览文本或 PNG/JPEG；双击用系统默认程序打开；Windows/macOS 可从预览区域把该文件拖出到其他程序 |
+| 界面 | 打开/浏览归档、目录树、筛选、排序、进入目录、解压（对话框与一键）、新建、追加、删除、重命名、进度与取消、右键菜单与快捷键、深色模式 |
+| 预览与打开 | 常驻的详细信息面板显示所选条目的属性，选中单个文件时预览文本或 PNG/JPEG；双击用系统默认程序打开；Windows/macOS 可把列表中的条目或详细信息面板中的所选拖出，拖到文件夹即解压到那里（单个文件、多选与文件夹均可） |
 | 命令行 | 7-Zip 风格的 `l`/`t`/`x`/`e`/`a`/`u`/`d`/`rn`/`h`，以及 `-t`/`-mx`/`-p`/`-mhe`/`-o`/`-y`/`-slt` |
 
 ## 构建
@@ -48,7 +48,7 @@ cargo build --release --target x86_64-pc-windows-gnu -p airpack-cli -p airpack-a
 
 产物是 `airpack.exe` 与 `airpack-app.exe`（约 2.9 MB 与 7.1 MB）。
 
-构建时会把应用图标 `crates/airpack-app/assets/airpack.ico` 嵌入 `airpack-app.exe`，因此还需要对应工具链的资源编译器：MSVC 用 Windows SDK 的 `rc.exe`，GNU 工具链用 `windres`（随 `x86_64-w64-mingw32-gcc` 提供）。
+构建时会把应用图标 `release/icons/airpack.ico` 嵌入 `airpack-app.exe`，因此还需要对应工具链的资源编译器：MSVC 用 Windows SDK 的 `rc.exe`，GNU 工具链用 `windres`（随 `x86_64-w64-mingw32-gcc` 提供）。
 
 Windows 的经典资源管理器右键菜单（“显示更多选项”）需要一个 Shell 扩展 DLL：
 
@@ -117,20 +117,20 @@ airpack-app archive.7z
 ```
 
 - Windows 上标题栏由程序自己绘制：左侧是图标和标题，右侧是最小化、最大化或还原、关闭；拖动空白处移动窗口，双击最大化或还原，右键显示系统菜单，与系统标题栏一致，对话框打开时仍可使用。其他平台使用系统标题栏。
-- 顶部工具栏：打开、解压到（旁边的箭头提供“解压到当前文件夹”“解压到 <归档名>”“解压所选”）、添加、新建、测试 ｜ 删除、改名；右上角的“更多”里显示或隐藏文件夹树与详细信息、切换深色外观。
+- 顶部工具栏：打开、解压到（旁边的箭头提供“解压到当前文件夹”“解压到 <归档名>”“解压所选”）、添加、新建 ｜ 删除、改名；右上角的“更多”里显示或隐藏文件夹树与详细信息、切换深色外观。
 - 路径栏：后退、前进、上一级、归档内面包屑、筛选框；鼠标侧键与 Alt+←/→ 同样后退前进。
 - 左侧文件夹树：归档内的目录，可拖动宽度，点击即跳转。
 - 表格：名称、大小、压缩后、类型、修改时间；列可排序、可拖动宽度；Ctrl/Shift 多选；点空白处取消选择。
 - 右侧详细信息：常驻显示所选条目的属性（类型、大小、压缩后、压缩率、修改时间，以及格式提供时的 CRC-32）；选中单个文件时预览文本或图片；可拖动宽度。
 - 状态栏：当前文件夹或所选的合计（“总计 N 个文件 (x, y 字节)”）、任务进度与取消、操作结果。
-- 右键菜单：打开、用系统程序打开、解压所选、添加文件、重命名、删除、复制名称、全选、测试归档。
+- 右键菜单：打开、用系统程序打开、解压所选、添加文件、重命名、删除、复制名称、全选。
 - 键盘：Ctrl+O 打开、Ctrl+N 新建、Ctrl+E 解压、Ctrl+F 筛选、Ctrl+A 全选、Delete 删除、F2 重命名、Enter 打开、Backspace 或 Alt+↑ 上一级、Alt+←/→ 后退前进、Esc 清除筛选或选择。Ctrl+A、Delete、F2、Enter、Esc 作用于文件列表，需要列表有键盘焦点：用鼠标点过工具栏按钮或菜单后键盘回到列表；用键盘选择工具栏菜单项后，焦点按菜单惯例留在该按钮上；点过文件夹树后键盘留在树里。点一下列表即可。
 - 双击文件夹进入；双击文件用系统默认程序打开。
-- 内容加密而文件名可见的归档可以直接列出；读取、测试或修改其中的条目之前，在状态栏点“输入密码”。
-- 把预览区域拖到其他程序可把该文件拖出（Windows/macOS；Linux 受 CPUI 限制不可用）。
+- 内容加密而文件名可见的归档可以直接列出；读取或修改其中的条目之前，在状态栏点“输入密码”。
+- 拖动解压：从列表行、预览区域或详细信息面板把所选条目拖到文件夹或其他程序，会先解压到临时文件夹再把文件交给系统，放到文件夹即解压到那里；按住时要等条目提取完成，状态栏显示“正在准备拖出…”，完成后自动开始拖动。Windows/macOS 可用，Linux 受 CPUI 限制不可用。
 - 把文件拖进窗口可直接打开归档。
 - 不能更新的归档（RAR、ISO、CAB、RPM、CPIO、gz/bz2/xz/zst、自解压归档、含重名条目的 zip）不提供添加、删除、改名。
-- 安装外壳集成后，可从文件管理器右键用 AirPack 打开、解压、测试。Windows 11 的菜单命令位于“显示更多选项”下；“解压到 \"文件夹名\"”会按压缩包名称生成目标文件夹。
+- 安装外壳集成后，可从文件管理器右键的 “AirPack” 子菜单用 AirPack 打开、解压归档，或把文件夹添加到 7z/zip 归档。Windows 11 的子菜单位于“显示更多选项”下；“解压到 \"文件夹名\"”会按压缩包名称生成目标文件夹。
 
 ## 安全模型
 
@@ -151,8 +151,7 @@ airpack-app archive.7z
 - `.ipa`/`.ipsw` 只做 ZIP 容器解包，不解析或解密其中的 DMG、APFS 与 FairPlay 加密的可执行文件。
 - 7z 的 BCJ2 过滤器只能读；创建 7z 时固定使用 LZMA2，没有其它过滤器可选。
 - zip 含重名条目时可以列出，但拒绝解压、测试与更新（库会合并同名条目，继续处理会丢数据）；界面对这样的归档不提供添加、删除、改名。
-- 界面不提供外壳集成的设置；请使用 `airpack integrate`（或安装后自动调用它）。Windows 11 的右键命令位于“显示更多选项”下。
-- 不能从文件列表的行上把文件拖出（CPUI 的限制），只能从预览区域拖出。
+- 界面不提供外壳集成的设置；请使用 `airpack integrate`（或安装后自动调用它）。Windows 11 的右键菜单位于“显示更多选项”下的 “AirPack” 子菜单。
 - 7z 更新时，未受影响的块原样复制；受影响的 solid 块需要解码重压。
 - 分卷归档与自解压归档只读：要更新需先合并/取出内部归档。
 - 自解压的存根本身就是 AirPack 的界面程序：解压目标固定为程序旁的文件夹，不支持自定义安装脚本或图标。
@@ -173,11 +172,16 @@ airpack-app archive.7z
 
 | 资产 | 说明 |
 |---|---|
-| `AirPack-<版本>-windows-x64.zip` | Windows 便携版，也是 `self-update` 更新包 |
-| `AirPack-<版本>-linux-x64.tar.gz` | Linux 便携版 |
+| `AirPack-<版本>-windows-x64-setup.exe` | Windows 每用户安装包（NSIS），安装后自动注册右键菜单 |
+| `AirPack-<版本>-windows-x64.msi` | Windows MSI 安装包（WiX），安装后自动注册右键菜单 |
+| `AirPack-<版本>-windows-x64-portable.zip` | Windows 便携版，也是 `self-update` 更新包 |
+| `AirPack-<版本>-linux-x64.AppImage` | Linux AppImage |
+| `AirPack-<版本>-linux-x64.deb` | Debian/Ubuntu 安装包 |
+| `AirPack-<版本>-linux-x64.rpm` | Fedora/RHEL/openSUSE 安装包 |
+| `airpack-<版本>-1-x86_64.pkg.tar.zst` | Arch Linux 安装包（稳定版本） |
 | `AirPack-<版本>-linux-x64.zip` | Linux `self-update` 更新包 |
 | `manifest.json` / `manifest-linux.json` | Windows / Linux 更新清单 |
-| `SHA256SUMS.txt` | 所有资产的 SHA-256 |
+| `SHA256SUMS` | 所有资产的 SHA-256 |
 
 每个发布文件还附带 `<文件名>.sha256` 与 minisign 签名 `<文件名>.minisig`；签名的 trusted
 comment 绑定文件名和版本。`airpack self-update` 会先核对 SHA-256 与签名，签名缺失或不匹配时
@@ -186,20 +190,21 @@ comment 绑定文件名和版本。`airpack self-update` 会先核对 SHA-256 �
 `crates/airpack-cli/src/update.rs`），未配置时发布会在签名步骤失败。GitHub Release 同时附带
 构建证明，可用 `gh attestation verify <文件> -R gemic644/AirPack` 核对来源。
 
-压缩包根目录包含程序、`LICENSE-MIT`、`LICENSE-APACHE` 与 `THIRD_PARTY_NOTICES.md`。
-更新清单地址：
+便携 zip 根目录包含程序、`airpack.ico`、`LICENSE-MIT`、`LICENSE-APACHE` 与
+`THIRD_PARTY_NOTICES.md`；各原生安装包还包含桌面项、图标和许可文件。更新清单地址：
 
 ```bash
 airpack self-update check https://github.com/gemic644/AirPack/releases/latest/download/manifest.json
 airpack self-update apply https://github.com/gemic644/AirPack/releases/latest/download/manifest.json -y
 ```
 
-Linux 使用 `manifest-linux.json`。Windows 发布物只提供便携 zip，不需要安装或导入任何证书：解压
-`AirPack-<版本>-windows-x64.zip` 后运行 `airpack install`，会复制程序与 `airpack_shell.dll` 到
-`%LOCALAPPDATA%\Programs\AirPack` 并调用 `airpack integrate` 写入当前用户的注册表动词，
-右键命令出现在 Windows 11 的“显示更多选项”下，不需要管理员权限或导入证书；`airpack uninstall`
-会移除安装目录和右键命令。只想注册右键菜单时也可以直接运行 `airpack integrate`，用
-`airpack unintegrate` 移除。
+Linux 使用 `manifest-linux.json`。Windows 安装包（NSIS 与 MSI）都按当前用户安装到 `%LOCALAPPDATA%\Programs\AirPack`，注册当前用户的
+“AirPack” 右键子菜单，子菜单出现在 Windows 11 的“显示更多选项”下，不需要管理员权限或导入证书；卸载时
+自动清理集成。便携 zip 解压后
+可直接运行，也可运行 `airpack install` 复制程序与 `airpack_shell.dll` 到
+`%LOCALAPPDATA%\Programs\AirPack` 并注册集成；`airpack uninstall` 会移除安装目录和右键命令。
+Linux 的 `.deb`、`.rpm`、Arch 包安装命令行与界面程序、桌面项和图标，`.AppImage` 可直接运行。
+只想注册右键菜单或桌面集成时也可以直接运行 `airpack integrate`，用 `airpack unintegrate` 移除。
 
 与 Arke 当前的做法一致，Windows 可执行文件不做 Authenticode 签名；首次运行可能触发
 SmartScreen 提示，开启 Smart App Control 的 Windows 11 可能直接拦截，可通过 SHA-256、
@@ -208,7 +213,7 @@ minisign 签名和 GitHub 构建证明确认文件完整性。
 手工校验 minisign 签名（公钥也可在 `crates/airpack-cli/src/update.rs` 查看）：
 
 ```bash
-minisign -Vm AirPack-2026.1215.1-windows-x64.zip -P RWQ4+JqaQvnHSLfcXQziz+I8fjZqVFj5qH7RBtGKumenV8IQLzHlJD/l
+minisign -Vm AirPack-2026.1215.1-windows-x64-portable.zip -P RWQ4+JqaQvnHSLfcXQziz+I8fjZqVFj5qH7RBtGKumenV8IQLzHlJD/l
 ```
 
 ## 持续集成
@@ -259,6 +264,7 @@ crates/
   airpack-app/    CPUI 桌面界面（airpack-app）
   airpack-shell/  Windows 经典右键菜单 Shell 扩展（IExplorerCommand）
   airpack-release/ 发布签名与校验工具（minisign）
+release/          各平台安装包脚本与模板（Linux AppImage/deb/rpm/Arch，Windows NSIS/MSI）
 docs/
   research-and-plan.md   立项调研与规划
 ```

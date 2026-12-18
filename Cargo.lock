@@ -176,6 +176,7 @@ version = "2026.1215.1"
 dependencies = [
  "airpack-core",
  "airpack-shell",
+ "cab",
  "minisign",
  "minisign-verify",
  "serde",

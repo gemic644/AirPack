@@ -1,9 +1,10 @@
 //! Command-line tests: the binary is run as a user would, on Linux and on Windows through Wine.
 
+use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
 
 fn airpack() -> Command {
     Command::new(env!("CARGO_BIN_EXE_airpack"))
@@ -232,8 +233,6 @@ fn compression_switches_are_validated_and_applied() {
 
 #[test]
 fn install_and_uninstall_are_per_user() {
-    use std::io::Write as _;
-
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let inst = root.join("inst");
@@ -290,8 +289,6 @@ fn install_and_uninstall_are_per_user() {
 #[test]
 fn self_update_checks_manifest_and_refuses_unsigned_updates() {
     use sha2::Digest;
-    use std::io::Write as _;
-
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let target = root.join("target");
@@ -526,6 +523,23 @@ fn cpio_rpm_and_ios_packages_can_be_listed_tested_and_extracted() {
         b"<plist/>"
     );
 
+    fs::copy(&ipa, root.join("Demo.ipsw")).unwrap();
+    let out = airpack()
+        .current_dir(root)
+        .args(["l", "Demo.ipsw"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Payload/Demo.app/Info.plist"));
+    ok(airpack().current_dir(root).args(["t", "Demo.ipsw"]));
+    ok(airpack()
+        .current_dir(root)
+        .args(["x", "Demo.ipsw", "-oipsw-out"]));
+    assert_eq!(
+        fs::read(root.join("ipsw-out/Payload/Demo.app/Info.plist")).unwrap(),
+        b"<plist/>"
+    );
+
     let out = airpack().args(["i"]).output().unwrap();
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -535,4 +549,399 @@ fn cpio_rpm_and_ios_packages_can_be_listed_tested_and_extracted() {
             "info output missing {needle}: {stdout}"
         );
     }
+}
+
+fn assert_exit_code(out: &Output, expected: i32, case: &str) {
+    assert_eq!(
+        out.status.code(),
+        Some(expected),
+        "{case}\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn create_sample_tree(root: &Path) {
+    fs::create_dir_all(root.join("src/nested")).unwrap();
+    fs::write(root.join("src/readme.txt"), b"AirPack round trip\n").unwrap();
+    fs::write(root.join("src/你好.txt"), b"utf-8 filename\n").unwrap();
+    fs::write(
+        root.join("src/nested/payload.bin"),
+        [0, 1, 2, 3, 0xff, 0, 0x7f],
+    )
+    .unwrap();
+}
+
+fn assert_sample_tree_equal(expected: &Path, actual: &Path) {
+    for relative in ["src/readme.txt", "src/你好.txt", "src/nested/payload.bin"] {
+        assert_eq!(
+            fs::read(expected.join(relative)).unwrap(),
+            fs::read(actual.join(relative)).unwrap(),
+            "round-trip bytes differ for {relative}"
+        );
+    }
+    assert!(actual.join("src/nested").is_dir());
+}
+
+fn cli_round_trip_archive(archive_name: &str, seven_zip: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    create_sample_tree(root);
+
+    let mut create = airpack();
+    create.current_dir(root).args(["a", archive_name, "src"]);
+    if seven_zip {
+        create.arg("-mx=1");
+    }
+    ok(&mut create);
+    ok(airpack().current_dir(root).args(["t", archive_name]));
+    ok(airpack()
+        .current_dir(root)
+        .args(["x", archive_name, "-oout", "-y"]));
+    assert_sample_tree_equal(root, &root.join("out"));
+}
+
+macro_rules! archive_round_trip_test {
+    ($name:ident, $archive_name:literal, $seven_zip:expr) => {
+        #[test]
+        fn $name() {
+            cli_round_trip_archive($archive_name, $seven_zip);
+        }
+    };
+}
+
+archive_round_trip_test!(cli_round_trip_7z, "sample.7z", true);
+archive_round_trip_test!(cli_round_trip_zip, "sample.zip", false);
+archive_round_trip_test!(cli_round_trip_tar, "sample.tar", false);
+archive_round_trip_test!(cli_round_trip_tar_gz, "sample.tar.gz", false);
+archive_round_trip_test!(cli_round_trip_tar_bz2, "sample.tar.bz2", false);
+archive_round_trip_test!(cli_round_trip_tar_xz, "sample.tar.xz", false);
+archive_round_trip_test!(cli_round_trip_tar_zst, "sample.tar.zst", false);
+
+fn cli_round_trip_single_stream(extension: &str) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let contents = b"single-stream payload\0with binary bytes\xff";
+    fs::write(root.join("payload.bin"), contents).unwrap();
+    let archive_name = format!("payload.bin.{extension}");
+
+    ok(airpack()
+        .current_dir(root)
+        .args(["a", archive_name.as_str(), "payload.bin"]));
+    ok(airpack()
+        .current_dir(root)
+        .args(["t", archive_name.as_str()]));
+    ok(airpack()
+        .current_dir(root)
+        .args(["x", archive_name.as_str(), "-oout", "-y"]));
+    assert_eq!(fs::read(root.join("out/payload.bin")).unwrap(), contents);
+}
+
+macro_rules! single_stream_round_trip_test {
+    ($name:ident, $extension:literal) => {
+        #[test]
+        fn $name() {
+            cli_round_trip_single_stream($extension);
+        }
+    };
+}
+
+single_stream_round_trip_test!(cli_round_trip_gz, "gz");
+single_stream_round_trip_test!(cli_round_trip_bz2, "bz2");
+single_stream_round_trip_test!(cli_round_trip_xz, "xz");
+single_stream_round_trip_test!(cli_round_trip_zst, "zst");
+
+fn fixture_path(relative: &str) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../airpack-core/tests/fixtures")
+        .join(relative)
+}
+
+#[test]
+fn cli_reads_rar5_fixture() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let archive = fixture_path("rar5_stored.rar");
+    let archive = archive.to_str().unwrap();
+
+    let listed = airpack()
+        .current_dir(root)
+        .args(["l", archive])
+        .output()
+        .unwrap();
+    assert!(
+        listed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    assert!(String::from_utf8_lossy(&listed.stdout).contains("helloworld.txt"));
+    ok(airpack().current_dir(root).args(["t", archive]));
+    ok(airpack()
+        .current_dir(root)
+        .args(["x", archive, "-oout", "-y"]));
+    assert_eq!(
+        fs::read(root.join("out/helloworld.txt")).unwrap(),
+        b"hello libarchive test suite!\n"
+    );
+}
+
+#[test]
+fn cli_reads_iso_fixture_and_extracts_selected_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let archive = fixture_path("test.iso");
+    let archive = archive.to_str().unwrap();
+
+    ok(airpack().current_dir(root).args(["l", archive]));
+    ok(airpack().current_dir(root).args(["t", archive]));
+    ok(airpack()
+        .current_dir(root)
+        .args(["x", archive, "-oout", "-y", "A/B/C/1"]));
+    assert_eq!(fs::read(root.join("out/A/B/C/1")).unwrap(), b"file1\n");
+}
+
+#[test]
+fn cli_reads_mszip_cab_fixture() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let archive = root.join("sample.cab");
+    let one = b"one\n";
+    let two = b"MSZIP payload\0with binary bytes\xff";
+    {
+        let file = fs::File::create(&archive).unwrap();
+        let mut builder = cab::CabinetBuilder::new();
+        {
+            let folder = builder.add_folder(cab::CompressionType::MsZip);
+            folder.add_file("one.txt");
+            folder.add_file("sub/two.bin");
+        }
+        let mut cabinet = builder.build(file).unwrap();
+        while let Some(mut writer) = cabinet.next_file().unwrap() {
+            let payload: &[u8] = match writer.file_name().to_string().as_str() {
+                "one.txt" => one,
+                "sub/two.bin" => two,
+                other => panic!("unexpected CAB entry: {other}"),
+            };
+            writer.write_all(payload).unwrap();
+        }
+        cabinet.finish().unwrap();
+    }
+
+    ok(airpack().current_dir(root).args(["l", "sample.cab"]));
+    ok(airpack().current_dir(root).args(["t", "sample.cab"]));
+    ok(airpack()
+        .current_dir(root)
+        .args(["x", "sample.cab", "-oout", "-y"]));
+    assert_eq!(fs::read(root.join("out/one.txt")).unwrap(), one);
+    assert_eq!(fs::read(root.join("out/sub/two.bin")).unwrap(), two);
+}
+
+#[test]
+fn single_stream_rejects_multiple_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("one.txt"), b"one\n").unwrap();
+    fs::write(root.join("two.txt"), b"two\n").unwrap();
+
+    for extension in ["gz", "bz2", "xz", "zst"] {
+        let archive = format!("combined.{extension}");
+        let out = airpack()
+            .current_dir(root)
+            .args(["a", archive.as_str(), "one.txt", "two.txt"])
+            .output()
+            .unwrap();
+        assert_exit_code(&out, 7, extension);
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("exactly one file"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!root.join(&archive).exists(), "{archive} was left behind");
+    }
+}
+
+#[test]
+fn readonly_formats_reject_create() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("input.txt"), b"input\n").unwrap();
+
+    for (archive, format) in [
+        ("made.rar", "rar"),
+        ("made.iso", "iso"),
+        ("made.cab", "cab"),
+        ("made.rpm", "rpm"),
+        ("made.cpio", "cpio"),
+    ] {
+        let out = airpack()
+            .current_dir(root)
+            .args(["a", archive, "input.txt", "-t", format])
+            .output()
+            .unwrap();
+        assert_exit_code(&out, 7, archive);
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("not supported"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!root.join(archive).exists(), "{archive} was left behind");
+    }
+}
+
+fn create_truncated_zip(path: &Path) {
+    let file = fs::File::create(path).unwrap();
+    let mut zip = zip::ZipWriter::new(file);
+    let options: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default();
+    zip.start_file("broken.txt", options).unwrap();
+    zip.write_all(b"entry data deliberately removed").unwrap();
+    zip.finish().unwrap();
+
+    let mut bytes = fs::read(path).unwrap();
+    assert_eq!(&bytes[..4], b"PK\x03\x04");
+    let name_len = u16::from_le_bytes([bytes[26], bytes[27]]) as usize;
+    let extra_len = u16::from_le_bytes([bytes[28], bytes[29]]) as usize;
+    let data_offset = 30 + name_len + extra_len;
+    assert!(data_offset < bytes.len());
+    bytes.truncate(data_offset);
+    fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn corrupt_zip_fails_test_and_extract() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    create_truncated_zip(&root.join("corrupt.zip"));
+
+    let tested = airpack()
+        .current_dir(root)
+        .args(["t", "corrupt.zip"])
+        .output()
+        .unwrap();
+    assert_exit_code(&tested, 2, "testing truncated ZIP");
+
+    let extracted = airpack()
+        .current_dir(root)
+        .args(["x", "corrupt.zip", "-oout", "-y"])
+        .output()
+        .unwrap();
+    assert_exit_code(&extracted, 2, "extracting truncated ZIP");
+    assert!(!root.join("out/broken.txt").exists());
+}
+
+#[test]
+fn encrypted_7z_rejects_wrong_password() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("secret.txt"), b"protected contents\n").unwrap();
+    ok(airpack()
+        .current_dir(root)
+        .args(["a", "encrypted.7z", "secret.txt", "-psecret"]));
+
+    let tested = airpack()
+        .current_dir(root)
+        .args(["t", "encrypted.7z", "-pwrong"])
+        .output()
+        .unwrap();
+    assert_exit_code(&tested, 2, "testing encrypted 7z with the wrong password");
+
+    let extracted = airpack()
+        .current_dir(root)
+        .args(["x", "encrypted.7z", "-oout", "-y", "-pwrong"])
+        .output()
+        .unwrap();
+    assert_exit_code(
+        &extracted,
+        2,
+        "extracting encrypted 7z with the wrong password",
+    );
+    assert!(
+        !root.join("out/secret.txt").exists(),
+        "wrong password wrote a protected output file\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&extracted.stdout),
+        String::from_utf8_lossy(&extracted.stderr)
+    );
+}
+
+#[test]
+fn unsafe_zip_path_is_not_written_outside_destination() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let file = fs::File::create(root.join("unsafe.zip")).unwrap();
+    let mut zip = zip::ZipWriter::new(file);
+    let options: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default();
+    zip.start_file("../escape.txt", options).unwrap();
+    zip.write_all(b"outside\n").unwrap();
+    zip.start_file("safe.txt", options).unwrap();
+    zip.write_all(b"safe\n").unwrap();
+    zip.finish().unwrap();
+
+    let extracted = airpack()
+        .current_dir(root)
+        .args(["x", "unsafe.zip", "-oout", "-y"])
+        .output()
+        .unwrap();
+    assert_exit_code(&extracted, 1, "extracting ZIP with an unsafe path");
+    assert!(
+        String::from_utf8_lossy(&extracted.stderr).contains("warning"),
+        "{}",
+        String::from_utf8_lossy(&extracted.stderr)
+    );
+    assert_eq!(fs::read(root.join("out/safe.txt")).unwrap(), b"safe\n");
+    assert!(!root.join("escape.txt").exists());
+}
+
+fn write_deterministic_file(path: &Path, size: usize) -> [u8; 32] {
+    let mut file = fs::File::create(path).unwrap();
+    let mut hasher = Sha256::new();
+    let mut state = 0x1234_5678_9abc_def0u64;
+    let mut remaining = size;
+    let mut buffer = vec![0; 64 * 1024];
+    while remaining > 0 {
+        let count = remaining.min(buffer.len());
+        for byte in &mut buffer[..count] {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            *byte = (state >> 24) as u8;
+        }
+        file.write_all(&buffer[..count]).unwrap();
+        hasher.update(&buffer[..count]);
+        remaining -= count;
+    }
+    hasher.finalize().into()
+}
+
+fn sha256_file(path: &Path) -> [u8; 32] {
+    let mut file = fs::File::open(path).unwrap();
+    let mut hasher = Sha256::new();
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer).unwrap();
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    hasher.finalize().into()
+}
+
+#[test]
+fn cli_large_file_7z_round_trip() {
+    const LARGE_FILE_SIZE: usize = 64 * 1024 * 1024;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let expected_hash = write_deterministic_file(&root.join("large.bin"), LARGE_FILE_SIZE);
+
+    ok(airpack()
+        .current_dir(root)
+        .args(["a", "large.7z", "large.bin", "-mx=1"]));
+    ok(airpack().current_dir(root).args(["t", "large.7z"]));
+    ok(airpack()
+        .current_dir(root)
+        .args(["x", "large.7z", "-oout", "-y"]));
+    assert_eq!(
+        sha256_file(&root.join("out/large.bin")),
+        expected_hash,
+        "large file changed during the 7z round trip"
+    );
 }

@@ -9,6 +9,7 @@ pub mod theme;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 
@@ -29,7 +30,7 @@ use text::{size_text, time_text, totals_text};
 
 /// The PNG of the application's icon.
 #[cfg(windows)]
-const ICON_PNG: &[u8] = include_bytes!("../assets/airpack.png");
+const ICON_PNG: &[u8] = include_bytes!("../../../release/icons/airpack.png");
 
 /// The application's icon, or `None` if the PNG that comes with it cannot be read.
 #[cfg(windows)]
@@ -122,6 +123,9 @@ const PREVIEW_HEIGHT: f32 = 320.0;
 const OPEN_DIRS_KEPT: usize = 8;
 /// How long the status bar shows a message.
 const NOTICE_SECONDS: Duration = Duration::from_secs(8);
+/// How long preparing a drag must take before the status bar mentions it, so that a plain
+/// click on a row does not flash the message.
+const DRAG_NOTICE_AFTER: Duration = Duration::from_millis(250);
 /// The shortest path bar's filter box.
 const FILTER_WIDTH: f32 = 220.0;
 
@@ -240,8 +244,6 @@ enum Action {
     Delete,
     /// Rename the one selected entry.
     Rename,
-    /// Check every entry of the archive.
-    Test,
     /// Open the one selected entry.
     OpenEntry,
     /// Select every row shown.
@@ -305,6 +307,54 @@ enum ExtractAsk {
     Dialog,
 }
 
+/// The archive and the top-level paths inside it that a drag out carries.
+type DragKey = (PathBuf, Vec<String>);
+
+/// Entries extracted into a temporary folder, ready to be dragged out to another program.
+struct PreparedDrag {
+    /// What was extracted.
+    key: DragKey,
+    /// The extracted top-level entries, each under the name it has in the archive.
+    paths: Arc<[PathBuf]>,
+    /// Keeps them until the drag is over; moved to `open_dirs` once another program took them.
+    dir: tempfile::TempDir,
+}
+
+/// What one cell of the file list looks like as a drag source: its row's selection and hover,
+/// the paths a drag from it would carry once they are ready, and whether its text is at the end.
+#[derive(Clone, Copy)]
+struct CellLook<'a> {
+    row: usize,
+    path: &'a str,
+    ready: Option<&'a Arc<[PathBuf]>>,
+    selected: bool,
+    hovered: bool,
+    align_end: bool,
+}
+
+/// What the file list's cells reported in one frame. The cells are containers the pointer can
+/// press, so that a drag can start from a row; the table's own handling of a click on a row is
+/// then done from these, in `table_ui`.
+#[derive(Default)]
+struct CellEvents {
+    /// The row of a cell pressed this frame.
+    pressed: Option<usize>,
+    /// Whether a cell is held down, on the press or a later frame of it.
+    held: bool,
+    /// The row of a cell clicked this frame, and whether it was a double click.
+    clicked: Option<(usize, bool)>,
+    /// The row of a cell right-clicked this frame, and the cell's response.
+    secondary: Option<(usize, Response)>,
+    /// The row of a cell hovered this frame.
+    hovered: Option<usize>,
+    /// Whether a cell click changed the selection.
+    selection_changed: bool,
+    /// Each visible cell's row and response, to keep a right-click menu on the cell it opened at.
+    responses: Vec<(usize, Response)>,
+    /// The paths a drag out that started this frame carries.
+    drag: Option<Arc<[PathBuf]>>,
+}
+
 /// Which list the paths from the file dialog `key` go to: `true` for the add dialog's,
 /// `false` for the create dialog's, `None` when the dialog fills something else.
 fn sources_target(key: &str) -> Option<bool> {
@@ -352,6 +402,18 @@ pub struct AirPack {
     preview_aux: Option<jobs::Job>,
     opening: Option<jobs::Job>,
     open_dirs: Vec<tempfile::TempDir>,
+    /// Entries extracted for dragging out, and what they were extracted for.
+    drag_ready: Option<PreparedDrag>,
+    /// Extraction of entries for a drag, and what it is for.
+    drag_job: Option<(DragKey, jobs::Job)>,
+    /// Whether a drag out that carries extracted entries is in progress; its end is awaited.
+    drag_in_flight: bool,
+    /// The paths the last drag out handed the system, for tests.
+    last_drag: Option<Vec<PathBuf>>,
+    /// The row the pointer was over last frame, so every cell of it shows the row's hover.
+    hover_row: Option<usize>,
+    /// The cell response a right-click menu was opened on, while it is open.
+    menu_cell: Option<cpui::Id>,
     start: Option<PathBuf>,
     job_fraction: f32,
     /// Whether the folder pane and the details pane are shown, and how wide each is.
@@ -456,6 +518,12 @@ impl AirPack {
             preview_aux: None,
             opening: None,
             open_dirs: Vec::new(),
+            drag_ready: None,
+            drag_job: None,
+            drag_in_flight: false,
+            last_drag: None,
+            hover_row: None,
+            menu_cell: None,
             start,
             job_fraction: 0.0,
             show_tree: true,
@@ -807,21 +875,9 @@ impl AirPack {
                 Err(Error::Cancelled) => self.notify("已取消".into(), Tone::Neutral),
                 Err(e) => self.error = Some(message(&e)),
             },
-            jobs::JobDone::Tested(result) => match result {
-                Ok(r) => {
-                    self.notify(
-                        format!("完整性检查通过：{} 个文件，{}", r.files, size_text(r.bytes)),
-                        Tone::Success,
-                    );
-                }
-                Err(Error::Cancelled) => self.notify("已取消".into(), Tone::Neutral),
-                // Reading the entries needs a password the archive was listed without.
-                Err(Error::PasswordRequired) if self.needs_password() => {
-                    self.pending_password = Some(PasswordFor::Unlock);
-                }
-                Err(e) => self.error = Some(format!("测试失败：{}", message(&e))),
-            },
-            jobs::JobDone::Preview { .. } | jobs::JobDone::OpenReady { .. } => {}
+            jobs::JobDone::Preview { .. }
+            | jobs::JobDone::OpenReady { .. }
+            | jobs::JobDone::DragReady { .. } => {}
         }
     }
 
@@ -852,6 +908,7 @@ impl AirPack {
     ) {
         self.place = place;
         self.reloading = true;
+        self.clear_drag();
         if self.browser.is_none() {
             self.screen = Screen::Loading;
         }
@@ -870,6 +927,7 @@ impl AirPack {
     fn clear_view(&mut self) {
         self.clear_preview();
         self.cancel_opening();
+        self.clear_drag();
         self.browser = None;
         self.rows_key = None;
         self.rows.clear();
@@ -881,6 +939,8 @@ impl AirPack {
         self.tree_current = None;
         self.menu_open = false;
         self.menu_target = None;
+        self.menu_cell = None;
+        self.hover_row = None;
     }
 
     fn cancel_preview(&mut self) {
@@ -989,6 +1049,103 @@ impl AirPack {
                 self.opening = None;
                 self.error = Some("打开任务异常结束".into());
             }
+        }
+    }
+
+    /// Cancels extracting entries for a drag, if one is running.
+    fn cancel_drag_job(&mut self) {
+        if let Some((_, job)) = self.drag_job.take() {
+            job.ctl.cancel();
+        }
+    }
+
+    /// Drops the entries prepared for a drag. Their folder is kept when a drag is in progress.
+    fn drop_drag_ready(&mut self) {
+        if let Some(ready) = self.drag_ready.take()
+            && self.drag_in_flight
+        {
+            self.keep_open_dir(ready.dir);
+        }
+    }
+
+    /// Forgets everything prepared for a drag.
+    fn clear_drag(&mut self) {
+        self.cancel_drag_job();
+        self.drop_drag_ready();
+    }
+
+    /// Handles the end of a drag out: another program took the entries, or the drag was
+    /// cancelled. A folder that was taken is kept for a while, as for an opened file, since the
+    /// other program may copy from it after the drop.
+    fn finish_drag_out(&mut self, end: DragEnd) {
+        if std::mem::take(&mut self.drag_in_flight) {
+            if let Some(ready) = self.drag_ready.take()
+                && matches!(end, DragEnd::Dropped)
+            {
+                self.keep_open_dir(ready.dir);
+            }
+            self.cancel_drag_job();
+        }
+    }
+
+    /// Reads what the drag preparation finished with.
+    fn poll_drag(&mut self) {
+        let Some((_, job)) = &self.drag_job else {
+            return;
+        };
+        match job.rx.try_recv() {
+            Ok(jobs::JobDone::DragReady { result }) => {
+                let Some((key, _)) = self.drag_job.take() else {
+                    return;
+                };
+                match result {
+                    Ok(payload) => {
+                        self.drop_drag_ready();
+                        self.drag_ready = Some(PreparedDrag {
+                            key,
+                            paths: payload.paths.into(),
+                            dir: payload.dir,
+                        });
+                    }
+                    Err(Error::Cancelled) => {}
+                    Err(e) => {
+                        self.notice = Some((
+                            format!("无法准备拖出：{}", message(&e)),
+                            Tone::Warning,
+                            self.now,
+                        ));
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                self.drag_job = None;
+            }
+        }
+    }
+
+    /// Drops prepared entries that are no longer what the selection would drag, once neither a
+    /// press nor a drag is using them.
+    fn settle_drag(&mut self) {
+        let (ready_stale, job_stale) = {
+            let browser = self
+                .browser
+                .as_ref()
+                .filter(|b| !b.selected.is_empty() && !b.needs_password());
+            let current = |key: &DragKey| {
+                browser.is_some_and(|b| drag_key_matches(key, &b.path, &b.selected))
+            };
+            (
+                self.drag_ready.as_ref().is_some_and(|r| !current(&r.key)),
+                self.drag_job.as_ref().is_some_and(|(key, _)| !current(key)),
+            )
+        };
+        if ready_stale {
+            self.drop_drag_ready();
+        }
+        if job_stale {
+            self.cancel_drag_job();
         }
     }
 
@@ -1306,20 +1463,6 @@ impl AirPack {
         self.browser.as_ref().is_some_and(Browser::needs_password)
     }
 
-    fn start_test(&mut self, waker: Waker) {
-        let Some(b) = &self.browser else { return };
-        if self.job.is_some() {
-            return;
-        }
-        let totals = b.totals();
-        self.job = Some(jobs::spawn_test(
-            b.path.clone(),
-            b.password.clone(),
-            (totals.bytes, totals.files),
-            waker,
-        ));
-    }
-
     /// Asks before deleting the selected entries, a selected folder with everything in it.
     fn request_delete(&mut self) {
         let Some(b) = &self.browser else { return };
@@ -1548,7 +1691,6 @@ impl AirPack {
             Action::Add => self.open_add(ui),
             Action::Delete => self.request_delete(),
             Action::Rename => self.request_rename(),
-            Action::Test => self.start_test(waker),
             Action::OpenEntry => self.open_selected(waker),
             Action::SelectAll => self.select_all(),
             Action::CopyNames => self.copy_names(ui),
@@ -1715,16 +1857,6 @@ impl AirPack {
                 .clicked()
             {
                 self.apply(Action::NewArchive, ui);
-            }
-            if ui
-                .button("测试")
-                .icon(IconName::ShieldCheck)
-                .ghost()
-                .tooltip("检查归档的完整性")
-                .disabled(!ready)
-                .clicked()
-            {
-                self.apply(Action::Test, ui);
             }
             ui.vertical_separator();
             if ui
@@ -1957,6 +2089,32 @@ impl AirPack {
         let theme = ui.theme();
         let (muted, accent) = (theme.muted_foreground, theme.accent);
 
+        // What a press on a row drags: the selection when the row is part of it, otherwise the
+        // row alone. Its entries are extracted to a temporary folder before the system drag
+        // starts; the cells pick them up once they are ready while the button is still down.
+        let archive = browser.path.clone();
+        let selected_paths = &browser.selected;
+        let ready_key = self
+            .drag_ready
+            .as_ref()
+            .filter(|_| self.job.is_none())
+            .map(|r| r.key.clone());
+        let ready_paths = self
+            .drag_ready
+            .as_ref()
+            .filter(|_| self.job.is_none())
+            .map(|r| r.paths.clone());
+        let selection_ready = match (&ready_key, &ready_paths) {
+            (Some(key), Some(paths))
+                if key.0 == archive && key.1.iter().eq(selected_paths.iter()) =>
+            {
+                Some(paths.clone())
+            }
+            _ => None,
+        };
+        let hover_row = self.hover_row;
+        let mut events = CellEvents::default();
+
         let (response, hovered, activated, sort_changed) = if rows.is_empty() {
             let filtered = !browser.filter.is_empty();
             let (_, response) = ui.column().fill().children_with_response(|ui| {
@@ -1989,8 +2147,9 @@ impl AirPack {
                 TableColumn::new("类型").w(92).sortable().resizable(),
                 TableColumn::new("修改时间").w(124).sortable().resizable(),
             ];
-            let table = ui.key(self.table_epoch, |ui| {
-                ui.table(&columns, rows.len())
+            let (table, response) = ui.key(self.table_epoch, |ui| {
+                let table = ui
+                    .table(&columns, rows.len())
                     .row_height(ROW_HEIGHT)
                     .h_fill()
                     .selection(&mut selected)
@@ -1998,36 +2157,146 @@ impl AirPack {
                     .column_widths(&mut widths)
                     .show(|row, i| {
                         let child = &rows[i];
+                        let selected_here = selected_paths.contains(&child.path);
+                        let ready = if selected_here {
+                            selection_ready.clone()
+                        } else if let (Some(key), Some(paths)) = (&ready_key, &ready_paths)
+                            && key.0 == archive
+                            && key.1.len() == 1
+                            && key.1[0] == child.path
+                        {
+                            Some(paths.clone())
+                        } else {
+                            None
+                        };
+                        let look = CellLook {
+                            row: i,
+                            path: &child.path,
+                            ready: ready.as_ref(),
+                            selected: selected_here,
+                            hovered: hover_row == Some(i),
+                            align_end: false,
+                        };
+                        let end = CellLook {
+                            align_end: true,
+                            ..look
+                        };
                         row.cell(|ui| {
-                            ui.row().gap(8).w_fill().children(|ui| {
-                                let color = if child.is_dir { accent } else { muted };
-                                ui.icon(child.icon).size(16).text_color(color);
-                                ui.text(&child.name).truncate();
-                                if child.encrypted {
-                                    ui.icon(IconName::Lock).size(12).text_color(muted);
-                                }
+                            drag_cell(ui, &look, &mut events, |ui| {
+                                ui.row().gap(8).w_fill().children(|ui| {
+                                    let color = if child.is_dir { accent } else { muted };
+                                    ui.icon(child.icon).size(16).text_color(color);
+                                    ui.text(&child.name).truncate();
+                                    if child.encrypted {
+                                        ui.icon(IconName::Lock).size(12).text_color(muted);
+                                    }
+                                });
                             });
                         });
-                        row.text(if child.is_dir {
+                        let size = if child.is_dir {
                             String::new()
                         } else {
                             size_text(child.size)
+                        };
+                        row.cell(|ui| {
+                            drag_cell(ui, &end, &mut events, |ui| {
+                                ui.text(size);
+                            });
                         });
-                        row.text(if child.is_dir || child.packed == 0 {
+                        let packed = if child.is_dir || child.packed == 0 {
                             String::new()
                         } else {
                             size_text(child.packed)
+                        };
+                        row.cell(|ui| {
+                            drag_cell(ui, &end, &mut events, |ui| {
+                                ui.text(packed);
+                            });
                         });
-                        row.text(&child.kind);
-                        row.text(match child.modified {
+                        row.cell(|ui| {
+                            drag_cell(ui, &look, &mut events, |ui| {
+                                ui.text(&child.kind);
+                            });
+                        });
+                        let modified = match child.modified {
                             Some(time) => time_text(time, child.zone_known, false),
                             None => String::new(),
+                        };
+                        row.cell(|ui| {
+                            drag_cell(ui, &look, &mut events, |ui| {
+                                ui.text(modified);
+                            });
                         });
                         row.tooltip(&child.path);
-                    })
+                    });
+                let response = table.response();
+                // The cells took the click the table would have seen on the row. Its selection
+                // rules are applied here, and its anchor and current row are kept in step so
+                // that Shift+click and the arrow keys go on from the same row.
+                let (command, shift) = (ui.input().command, ui.input().shift);
+                if let Some((row, _)) = events.clicked {
+                    let anchor = ui.local((response.id(), "anchor"), || None::<usize>);
+                    if command {
+                        if !selected.remove(&row) {
+                            selected.insert(row);
+                        }
+                        ui.local_mut(
+                            (response.id(), "anchor"),
+                            || None::<usize>,
+                            |a| {
+                                *a = Some(row);
+                            },
+                        );
+                    } else if shift {
+                        let from = anchor.unwrap_or(row);
+                        let (first, last) = (from.min(row), from.max(row));
+                        selected.clear();
+                        selected.extend(first..=last);
+                    } else {
+                        selected.clear();
+                        selected.insert(row);
+                        ui.local_mut(
+                            (response.id(), "anchor"),
+                            || None::<usize>,
+                            |a| {
+                                *a = Some(row);
+                            },
+                        );
+                    }
+                    ui.local_mut(
+                        (response.id(), "selected"),
+                        || None::<usize>,
+                        |s| {
+                            *s = Some(row);
+                        },
+                    );
+                    events.selection_changed = true;
+                }
+                if let Some((row, _)) = events.secondary {
+                    if !selected.contains(&row) {
+                        selected.clear();
+                        selected.insert(row);
+                        ui.local_mut(
+                            (response.id(), "anchor"),
+                            || None::<usize>,
+                            |a| {
+                                *a = Some(row);
+                            },
+                        );
+                        events.selection_changed = true;
+                    }
+                    ui.local_mut(
+                        (response.id(), "selected"),
+                        || None::<usize>,
+                        |s| {
+                            *s = Some(row);
+                        },
+                    );
+                }
+                (table, response)
             });
             (
-                table.response(),
+                response,
                 table.hovered(),
                 table.activated(),
                 table.sort_changed(),
@@ -2037,10 +2306,10 @@ impl AirPack {
         self.table_response = Some(response);
         self.table_focused = response.focused();
 
+        if !rows.is_empty() && (response.changed() || events.selection_changed) {
+            browser.selected = selected.iter().map(|&i| rows[i].path.clone()).collect();
+        }
         if !rows.is_empty() {
-            if response.changed() {
-                browser.selected = selected.iter().map(|&i| rows[i].path.clone()).collect();
-            }
             if sort_changed {
                 browser.sort = sort;
             }
@@ -2052,7 +2321,12 @@ impl AirPack {
                 self.list_offset = ui.scroll_offset(&response);
                 self.list_offset_x = ui.scroll_offset_x(&response);
             }
-            if self.refocus_table {
+            if self.refocus_table
+                || events.pressed.is_some()
+                || events.held
+                || events.clicked.is_some()
+                || events.secondary.is_some()
+            {
                 ui.focus(&response);
                 // The keys that act on the list are read before the list is drawn, so it
                 // counts as having the keyboard from this frame on.
@@ -2060,6 +2334,53 @@ impl AirPack {
             }
         }
         self.refocus_table = false;
+
+        // A drag that got its paths this frame is now in the system's hands.
+        if let Some(paths) = events.drag.take() {
+            self.drag_in_flight = true;
+            self.last_drag = Some(paths.iter().cloned().collect());
+        }
+        // A press on a row asks for what it would drag to be extracted. The drag starts on the
+        // frame the entries are ready, while the button is still down.
+        if let Some(i) = events.pressed
+            && let Some(child) = rows.get(i)
+        {
+            let tops: BTreeSet<String> = if browser.selected.contains(&child.path) {
+                browser.selected.clone()
+            } else {
+                BTreeSet::from([child.path.clone()])
+            };
+            if browser.needs_password() {
+                self.notice = Some((
+                    "这个文件已加密，请先在状态栏输入密码".into(),
+                    Tone::Warning,
+                    self.now,
+                ));
+            } else if self.job.is_none() {
+                let waker = ui.waker();
+                prepare_drag_entries(
+                    &mut self.drag_ready,
+                    &mut self.drag_job,
+                    browser,
+                    &tops,
+                    waker,
+                );
+            }
+        }
+
+        // The row under the pointer, whether the pointer is over one of its cells or between
+        // them; every cell of the row shows the hover on the next frame.
+        let hovered = hovered.or(events.hovered);
+        if self.hover_row != hovered {
+            self.hover_row = hovered;
+            ui.request_repaint();
+        }
+        let activated = activated.or_else(|| {
+            events
+                .clicked
+                .filter(|(_, double)| *double)
+                .map(|(row, _)| row)
+        });
 
         // Clicking the space below the rows clears the selection, as in a file manager.
         let mut restart = false;
@@ -2084,10 +2405,27 @@ impl AirPack {
 
         // The row or the blank space that was right-clicked, remembered from the frame the menu
         // opened on: afterwards the pointer rests on the menu, not on the list.
-        if response.secondary_clicked() {
-            self.menu_target = Some(hovered.map(|i| rows[i].path.clone()));
+        let cell_menu = match &events.secondary {
+            Some((_, resp)) => Some(*resp),
+            None => self.menu_cell.and_then(|id| {
+                events
+                    .responses
+                    .iter()
+                    .find(|(_, r)| r.id() == id)
+                    .map(|(_, r)| *r)
+            }),
+        };
+        if let Some((row, resp)) = events.secondary {
+            self.menu_target = Some(rows.get(row).map(|r| r.path.clone()));
+            self.menu_cell = Some(resp.id());
             if !self.menu_open {
                 // While the menu is up the arrow keys belong to it, not to the list.
+                ui.clear_focus();
+            }
+        } else if response.secondary_clicked() {
+            self.menu_target = Some(hovered.map(|i| rows[i].path.clone()));
+            self.menu_cell = None;
+            if !self.menu_open {
                 ui.clear_focus();
             }
         }
@@ -2106,8 +2444,9 @@ impl AirPack {
             ready: self.job.is_none(),
         };
         let on_row = matches!(&self.menu_target, Some(Some(_)));
+        let menu_response = cell_menu.unwrap_or(response);
         let chosen = ui
-            .context_menu(&response)
+            .context_menu(&menu_response)
             .children(|ui| list_menu(ui, &info, on_row));
         let open = chosen.is_some();
         if self.menu_open && !open && !rows.is_empty() && !ui.input().pressed {
@@ -2119,6 +2458,7 @@ impl AirPack {
         self.menu_open = open;
         if !open {
             self.menu_target = None;
+            self.menu_cell = None;
             if self.menu_restart {
                 self.menu_restart = false;
                 restart = true;
@@ -2237,140 +2577,232 @@ impl AirPack {
             .collect();
         let room = (self.pane_width - 24.0).max(40.0);
         let (archive, password) = (browser.path.clone(), browser.password.clone());
+        // What a drag from the details pane carries: the selection, extracted to a temporary
+        // folder unless a single previewed file is already there. The whole pane is the drag
+        // source for a folder or several entries; for one file it is the preview card.
+        let selected: BTreeSet<String> = browser.selected.clone();
+        let needs_password = browser.needs_password();
+        let can_drag = !selected.is_empty() && self.job.is_none() && !needs_password;
+        let selection_ready: Option<Arc<[PathBuf]>> = self
+            .drag_ready
+            .as_ref()
+            .filter(|r| drag_key_matches(&r.key, &archive, &selected))
+            .map(|r| r.paths.clone());
+        let single_file = matches!(chosen.as_slice(), [one] if !one.is_dir);
+        let mut start_prep = false;
+        let mut warn_password = false;
         let mut open_path = None;
         ui.scroll().h_fill().children(|ui| {
-            ui.column()
+            let (_, pane) = ui
+                .column()
                 .w_fill()
                 .p(12)
                 .gap(10)
-                .children(|ui| match chosen.as_slice() {
-                    [] => {
-                        let inside = !browser.dir.is_empty();
-                        let title = match browser.dir.rsplit('/').next() {
-                            Some(folder) if inside => folder.to_string(),
-                            _ => browser.name(),
-                        };
-                        ui.text(title).font_semibold().w_fill();
-                        if inside {
-                            ui.text(&browser.dir).muted().text_sm().mono().w_fill();
-                        } else {
-                            field(ui, "格式", browser.format.name());
-                        }
-                        let counts = if inside { self.shown } else { browser.totals() };
-                        field(
-                            ui,
-                            if inside { "此文件夹" } else { "归档" },
-                            totals_text(counts.files, counts.folders, counts.bytes),
-                        );
-                        if browser.needs_password() {
-                            ui.text("这个归档的内容已加密：输入密码后才能读取、添加、删除或改名。")
-                                .muted()
-                                .text_sm();
-                        } else if !browser.can_update() {
-                            ui.text("这个归档只能读取，不能添加、删除或改名。")
-                                .muted()
-                                .text_sm();
-                        }
-                    }
-                    [one] if one.is_dir => {
-                        ui.text(&one.name).font_semibold().w_fill();
-                        ui.text(&one.path).muted().text_sm().mono().w_fill();
-                        field(ui, "类型", "文件夹");
-                        field(
-                            ui,
-                            "内容",
-                            totals_text(self.chosen.files, self.chosen.folders, self.chosen.bytes),
-                        );
-                        field(ui, "修改时间", modified_text(one));
-                    }
-                    [one] => {
-                        ui.text(&one.name).font_semibold().w_fill();
-                        ui.text(&one.path).muted().text_sm().mono().w_fill();
-                        field(ui, "类型", &one.kind);
-                        field(ui, "大小", size_text(one.size));
-                        field(
-                            ui,
-                            "压缩后",
-                            if one.packed > 0 {
-                                size_text(one.packed)
+                .children_with_response(|ui| {
+                    match chosen.as_slice() {
+                        [] => {
+                            let inside = !browser.dir.is_empty();
+                            let title = match browser.dir.rsplit('/').next() {
+                                Some(folder) if inside => folder.to_string(),
+                                _ => browser.name(),
+                            };
+                            ui.text(title).font_semibold().w_fill();
+                            if inside {
+                                ui.text(&browser.dir).muted().text_sm().mono().w_fill();
                             } else {
-                                "—".to_string()
-                            },
-                        );
-                        field(ui, "压缩率", ratio_text(one.size, one.packed));
-                        field(ui, "修改时间", modified_text(one));
-                        if let Some(crc) = one.crc {
-                            field(ui, "CRC-32", format!("{crc:08X}"));
+                                field(ui, "格式", browser.format.name());
+                            }
+                            let counts = if inside { self.shown } else { browser.totals() };
+                            field(
+                                ui,
+                                if inside { "此文件夹" } else { "归档" },
+                                totals_text(counts.files, counts.folders, counts.bytes),
+                            );
+                            if browser.needs_password() {
+                                ui.text(
+                                    "这个归档的内容已加密：输入密码后才能读取、添加、删除或改名。",
+                                )
+                                .muted()
+                                .text_sm();
+                            } else if !browser.can_update() {
+                                ui.text("这个归档只能读取，不能添加、删除或改名。")
+                                    .muted()
+                                    .text_sm();
+                            }
                         }
-                        if !one.method.is_empty() {
-                            field(ui, "方法", &one.method);
+                        [one] if one.is_dir => {
+                            ui.text(&one.name).font_semibold().w_fill();
+                            ui.text(&one.path).muted().text_sm().mono().w_fill();
+                            field(ui, "类型", "文件夹");
+                            field(
+                                ui,
+                                "内容",
+                                totals_text(
+                                    self.chosen.files,
+                                    self.chosen.folders,
+                                    self.chosen.bytes,
+                                ),
+                            );
+                            field(ui, "修改时间", modified_text(one));
                         }
-                        if one.encrypted {
-                            field(ui, "加密", "是");
-                        }
-                        ui.separator();
-                        let file = self.preview_file.clone();
-                        let (_, card) = ui.column().w_fill().gap(8).children_with_response(|ui| {
-                            match &self.preview {
-                                PreviewState::Pending => {
-                                    ui.row().gap(8).children(|ui| {
-                                        ui.spinner();
-                                        ui.text("正在提取…").muted();
-                                    });
-                                }
-                                PreviewState::Text { shown, cut } => {
-                                    ui.text(shown).mono().text_sm().w_fill();
-                                    if *cut {
-                                        ui.text(format!("只显示前 {PREVIEW_LINES} 行"))
-                                            .muted()
-                                            .text_sm();
+                        [one] => {
+                            ui.text(&one.name).font_semibold().w_fill();
+                            ui.text(&one.path).muted().text_sm().mono().w_fill();
+                            field(ui, "类型", &one.kind);
+                            field(ui, "大小", size_text(one.size));
+                            field(
+                                ui,
+                                "压缩后",
+                                if one.packed > 0 {
+                                    size_text(one.packed)
+                                } else {
+                                    "—".to_string()
+                                },
+                            );
+                            field(ui, "压缩率", ratio_text(one.size, one.packed));
+                            field(ui, "修改时间", modified_text(one));
+                            if let Some(crc) = one.crc {
+                                field(ui, "CRC-32", format!("{crc:08X}"));
+                            }
+                            if !one.method.is_empty() {
+                                field(ui, "方法", &one.method);
+                            }
+                            if one.encrypted {
+                                field(ui, "加密", "是");
+                            }
+                            ui.separator();
+                            let file = self.preview_file.clone();
+                            let (_, card) = ui.column().w_fill().gap(8).children_with_response(
+                                |ui| match &self.preview {
+                                    PreviewState::Pending => {
+                                        ui.row().gap(8).children(|ui| {
+                                            ui.spinner();
+                                            ui.text("正在提取…").muted();
+                                        });
                                     }
+                                    PreviewState::Text { shown, cut } => {
+                                        ui.text(shown).mono().text_sm().w_fill();
+                                        if *cut {
+                                            ui.text(format!("只显示前 {PREVIEW_LINES} 行"))
+                                                .muted()
+                                                .text_sm();
+                                        }
+                                    }
+                                    PreviewState::Image(bitmap) => {
+                                        let (w, h) = bitmap.size();
+                                        let size = fit_picture(w, h, room);
+                                        ui.image(bitmap).size(size.0, size.1).alt(&one.name);
+                                    }
+                                    PreviewState::Notice(text) | PreviewState::Failed(text) => {
+                                        ui.text(text).muted();
+                                    }
+                                    PreviewState::None => {}
+                                },
+                            );
+                            // Dragging the preview out hands the file to another program. The file
+                            // is already extracted for the preview; a preview that was not extracted
+                            // takes the same path as the list: its entries are extracted until ready.
+                            let ready: Option<Vec<PathBuf>> = file
+                                .clone()
+                                .map(|f| vec![f])
+                                .or_else(|| selection_ready.as_ref().map(|p| p.to_vec()));
+                            if let Some(paths) = ready {
+                                let from_preview = file.is_some();
+                                let started = std::cell::Cell::new(false);
+                                let dropped = ui.drag_out(&card, || {
+                                    started.set(true);
+                                    DragOut::files(paths.iter().cloned())
+                                });
+                                if started.get() {
+                                    self.drag_in_flight = true;
+                                    self.last_drag = Some(paths.clone());
                                 }
-                                PreviewState::Image(bitmap) => {
-                                    let (w, h) = bitmap.size();
-                                    let size = fit_picture(w, h, room);
-                                    ui.image(bitmap).size(size.0, size.1).alt(&one.name);
+                                if matches!(dropped, Some(DragEnd::Dropped)) && from_preview {
+                                    // Another program took the file: its folder is kept when the
+                                    // selection moves on, as for a file opened here.
+                                    self.preview_opened = true;
                                 }
-                                PreviewState::Notice(text) | PreviewState::Failed(text) => {
-                                    ui.text(text).muted();
+                            } else if ui.input().pressed && card.pressed() {
+                                if needs_password {
+                                    warn_password = true;
+                                } else if can_drag {
+                                    let _ = ui.drag_out(&card, DragOut::default);
+                                    start_prep = true;
                                 }
-                                PreviewState::None => {}
                             }
-                        });
-                        // Dragging the preview out hands the file to another program. The list
-                        // itself cannot start a drag from a row.
-                        if let Some(file) = file {
-                            let dropped = ui.drag_out(&card, || DragOut::files([file]));
-                            if matches!(dropped, Some(DragEnd::Dropped)) {
-                                // Another program took the file: its folder is kept when the
-                                // selection moves on, as for a file opened here.
-                                self.preview_opened = true;
-                            }
-                            if cfg!(any(windows, target_os = "macos")) {
+                            if file.is_some() && cfg!(any(windows, target_os = "macos")) {
                                 ui.text("可以把预览拖到其他程序").muted().text_sm();
                             }
+                            if ui
+                                .button("用系统程序打开")
+                                .icon(IconName::ExternalLink)
+                                .small()
+                                .clicked()
+                            {
+                                open_path = Some(one.path.clone());
+                            }
                         }
-                        if ui
-                            .button("用系统程序打开")
-                            .icon(IconName::ExternalLink)
-                            .small()
-                            .clicked()
-                        {
-                            open_path = Some(one.path.clone());
+                        many => {
+                            ui.text(format!("已选 {} 项", many.len()))
+                                .font_semibold()
+                                .w_fill();
+                            field(
+                                ui,
+                                "内容",
+                                totals_text(
+                                    self.chosen.files,
+                                    self.chosen.folders,
+                                    self.chosen.bytes,
+                                ),
+                            );
                         }
                     }
-                    many => {
-                        ui.text(format!("已选 {} 项", many.len()))
-                            .font_semibold()
-                            .w_fill();
-                        field(
-                            ui,
-                            "内容",
-                            totals_text(self.chosen.files, self.chosen.folders, self.chosen.bytes),
-                        );
+                    if !single_file
+                        && !chosen.is_empty()
+                        && !needs_password
+                        && cfg!(any(windows, target_os = "macos"))
+                    {
+                        ui.text("可以把所选拖到文件夹解压").muted().text_sm();
                     }
                 });
+            if !single_file {
+                if let Some(paths) = &selection_ready {
+                    let started = std::cell::Cell::new(false);
+                    let _ = ui.drag_out(&pane, || {
+                        started.set(true);
+                        DragOut::files(paths.iter().cloned())
+                    });
+                    if started.get() {
+                        self.drag_in_flight = true;
+                        self.last_drag = Some(paths.iter().cloned().collect());
+                    }
+                } else if !chosen.is_empty() && ui.input().pressed && pane.pressed() {
+                    if needs_password {
+                        warn_password = true;
+                    } else if can_drag {
+                        let _ = ui.drag_out(&pane, DragOut::default);
+                        start_prep = true;
+                    }
+                }
+            }
         });
+        if start_prep && let Some(browser) = self.browser.as_ref() {
+            let waker = ui.waker();
+            prepare_drag_entries(
+                &mut self.drag_ready,
+                &mut self.drag_job,
+                browser,
+                &selected,
+                waker,
+            );
+        }
+        if warn_password {
+            self.notice = Some((
+                "这个文件已加密，请先在状态栏输入密码".into(),
+                Tone::Warning,
+                self.now,
+            ));
+        }
         if let Some(path) = open_path {
             let waker = ui.waker();
             self.request_open(archive, path, password, waker);
@@ -2505,6 +2937,14 @@ impl AirPack {
                 if job.cancellable && ui.button("取消").small().clicked() {
                     job.ctl.cancel();
                 }
+            }
+            if let Some((_, job)) = &self.drag_job
+                && job.started.elapsed() >= DRAG_NOTICE_AFTER
+            {
+                ui.row().gap(6).children(|ui| {
+                    ui.spinner();
+                    ui.text("正在准备拖出…").muted();
+                });
             }
         });
     }
@@ -3190,6 +3630,63 @@ impl AirPack {
         }
     }
 }
+/// Draws one cell of the file list inside a container that fills the row's height and takes
+/// the pointer. A cell that is pressed records the press, so the entries it would drag can be
+/// extracted; once they are ready, the cell starts the drag out. Clicks and right-clicks are
+/// recorded too, for `table_ui` to apply the selection rules the table itself would have.
+fn drag_cell<R>(
+    ui: &mut Ui<'_>,
+    look: &CellLook<'_>,
+    events: &mut CellEvents,
+    content: impl FnOnce(&mut Ui<'_>) -> R,
+) -> Response {
+    let theme = ui.theme();
+    // The table's row no longer sees the pointer over a cell, so the row's hover is drawn on
+    // its cells, with the same fade.
+    let hover = ui.animate(
+        ("row hover", look.row),
+        if look.hovered { 1.0 } else { 0.0 },
+    );
+    let mut cell = ui.row().w_fill().h(ROW_HEIGHT);
+    if look.align_end {
+        cell = cell.justify_end();
+    }
+    if !look.selected && hover > 0.0 {
+        cell = cell.bg(theme.muted.alpha(hover));
+    }
+    let (_, response) = cell.children_with_response(content);
+    if response.hovered() {
+        events.hovered = Some(look.row);
+        ui.tooltip(&response, look.path);
+    }
+    if response.pressed() {
+        events.held = true;
+    }
+    let pressed_now = ui.input().pressed && response.pressed();
+    if pressed_now {
+        events.pressed = Some(look.row);
+    }
+    if response.clicked() {
+        events.clicked = Some((look.row, response.double_clicked()));
+    }
+    if response.secondary_clicked() {
+        events.secondary = Some((look.row, response));
+    }
+    events.responses.push((look.row, response));
+    if let Some(paths) = look.ready {
+        let offered = paths.clone();
+        let _ = ui.drag_out(&response, || {
+            events.drag = Some(offered.clone());
+            DragOut::files(offered.iter().cloned())
+        });
+    } else if pressed_now {
+        // The press must reach the framework's drag handling now, so that moving the pointer
+        // far enough later starts the drag out once the entries are ready.
+        let _ = ui.drag_out(&response, DragOut::default);
+    }
+    response
+}
+
 /// Declares the folders under `dir` in the tree, deepest first.
 fn tree_items<'t, 'a>(
     tree: &mut TreeUi<'t, 'a, String>,
@@ -3320,14 +3817,6 @@ fn list_menu(ui: &mut Ui<'_>, info: &MenuInfo, on_row: bool) -> Option<Action> {
     {
         return Some(Action::SelectAll);
     }
-    ui.menu_separator();
-    if ui
-        .menu_item("测试归档")
-        .icon(IconName::ShieldCheck)
-        .clicked()
-    {
-        return Some(Action::Test);
-    }
     None
 }
 
@@ -3387,6 +3876,14 @@ impl App for AirPack {
         self.poll_job(waker.clone());
         self.poll_preview();
         self.poll_open();
+        if let Some(end) = ui.input().drag_ended {
+            self.finish_drag_out(end);
+        }
+        self.poll_drag();
+        if !ui.input().down && !self.drag_in_flight {
+            // The press that asked for entries to be extracted is over without a drag.
+            self.cancel_drag_job();
+        }
         self.poll_dialogs(ui, &waker);
 
         if self.job.is_none() && !self.modal(ui) {
@@ -3426,7 +3923,14 @@ impl App for AirPack {
         #[cfg(windows)]
         self.title_bar(ui, &title);
 
-        if self.job.is_some() || self.preview_aux.is_some() || self.opening.is_some() {
+        if !ui.input().down && !self.drag_in_flight {
+            self.settle_drag();
+        }
+        if self.job.is_some()
+            || self.preview_aux.is_some()
+            || self.opening.is_some()
+            || self.drag_job.is_some()
+        {
             ui.request_repaint_after(airpack_core::job::PROGRESS_INTERVAL);
         }
     }
@@ -3481,7 +3985,20 @@ impl AirPack {
 
     /// Whether a background job is running, for tests.
     pub fn is_busy(&self) -> bool {
-        self.job.is_some() || self.preview_aux.is_some() || self.opening.is_some()
+        self.job.is_some()
+            || self.preview_aux.is_some()
+            || self.opening.is_some()
+            || self.drag_job.is_some()
+    }
+
+    /// The paths the last drag out handed the system, for tests.
+    pub fn last_drag(&self) -> Option<&[PathBuf]> {
+        self.last_drag.as_deref()
+    }
+
+    /// Whether entries are ready to be dragged out, for tests.
+    pub fn drag_ready(&self) -> bool {
+        self.drag_ready.is_some()
     }
 
     /// Selects one path in the open archive, for tests.
@@ -3539,6 +4056,44 @@ fn alt_arrow(ui: &mut Ui<'_>, key: Key) -> bool {
         ui.take_key(key);
     }
     pressed
+}
+
+/// Whether `key` is what dragging the selection `selected` of the archive at `archive` carries.
+fn drag_key_matches(key: &DragKey, archive: &Path, selected: &BTreeSet<String>) -> bool {
+    key.0 == archive && key.1.len() == selected.len() && key.1.iter().eq(selected.iter())
+}
+
+/// Starts extracting the top-level entries `tops` of `browser` so that they can be dragged out,
+/// unless they are already prepared or being extracted.
+fn prepare_drag_entries(
+    drag_ready: &mut Option<PreparedDrag>,
+    drag_job: &mut Option<(DragKey, jobs::Job)>,
+    browser: &Browser,
+    tops: &BTreeSet<String>,
+    waker: Waker,
+) {
+    let key: DragKey = (browser.path.clone(), tops.iter().cloned().collect());
+    if drag_ready.as_ref().is_some_and(|r| r.key == key)
+        || drag_job.as_ref().is_some_and(|(k, _)| *k == key)
+    {
+        return;
+    }
+    if let Some((_, job)) = drag_job.take() {
+        job.ctl.cancel();
+    }
+    *drag_ready = None;
+    let selection = Selection::Paths(browser.expand_paths(tops));
+    let totals = browser.paths_totals(tops);
+    let entries: Vec<String> = tops.iter().cloned().collect();
+    let job = jobs::spawn_drag(
+        browser.path.clone(),
+        selection,
+        entries,
+        browser.password.clone(),
+        (totals.bytes, totals.files),
+        waker,
+    );
+    *drag_job = Some((key, job));
 }
 
 /// What to tell the user about an error from the engine.

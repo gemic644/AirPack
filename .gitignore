@@ -1,3 +1,5 @@
 /target
 minisign.key
 *.pfx
+
+/dist

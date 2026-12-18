@@ -550,37 +550,33 @@ impl Browser {
     /// Every entry the selection covers: a selected folder stands for itself and everything
     /// under it, which is what the engine needs to act on it.
     pub fn expand_selection(&self) -> BTreeSet<String> {
+        self.expand_paths(&self.selected)
+    }
+
+    /// Every entry `paths` cover, counting a folder with everything under it.
+    pub fn expand_paths(&self, paths: &BTreeSet<String>) -> BTreeSet<String> {
         self.entries
             .iter()
             .map(|e| e.path.trim_end_matches('/'))
-            .filter(|path| self.covered(path))
+            .filter(|path| covered_by(paths, path))
             .map(str::to_string)
             .collect()
     }
 
     /// What the selection comes to once folders are counted with what they hold.
     pub fn selection_totals(&self) -> Totals {
+        self.paths_totals(&self.selected)
+    }
+
+    /// What `paths` cover once folders are counted with what they hold.
+    pub fn paths_totals(&self, paths: &BTreeSet<String>) -> Totals {
         self.entries
             .iter()
-            .filter(|e| self.covered(e.path.trim_end_matches('/')))
+            .filter(|e| covered_by(paths, e.path.trim_end_matches('/')))
             .fold(Totals::default(), |mut totals, e| {
                 totals.add_entry(e);
                 totals
             })
-    }
-
-    /// Whether the entry at `path` is selected or lies inside a selected folder.
-    fn covered(&self, path: &str) -> bool {
-        let mut at = path;
-        loop {
-            if self.selected.contains(at) {
-                return true;
-            }
-            match at.rsplit_once('/') {
-                Some((parent, _)) => at = parent,
-                None => return false,
-            }
-        }
     }
 
     /// What the whole archive comes to.
@@ -598,6 +594,20 @@ impl Browser {
         self.dir = dir.to_string();
         self.selected.clear();
         self.filter.clear();
+    }
+}
+
+/// Whether the entry at `path` is one of `paths` or lies inside a folder of them.
+fn covered_by(paths: &BTreeSet<String>, path: &str) -> bool {
+    let mut at = path;
+    loop {
+        if paths.contains(at) {
+            return true;
+        }
+        match at.rsplit_once('/') {
+            Some((parent, _)) => at = parent,
+            None => return false,
+        }
     }
 }
 
@@ -674,6 +684,18 @@ mod tests {
         same.entries[4].size = 100;
         same.sort = Some(Sort::ascending(SIZE));
         assert_eq!(names(&same), ["sub", "Alpha.md", "zeta.txt", "beta.bin"]);
+    }
+
+    #[test]
+    fn a_path_selection_covers_folders_and_what_they_hold() {
+        let b = browser(FormatId::SevenZip, false);
+        let tops = BTreeSet::from(["docs/sub".to_string()]);
+        assert_eq!(
+            b.expand_paths(&tops),
+            BTreeSet::from(["docs/sub".to_string(), "docs/sub/b.txt".to_string()])
+        );
+        let totals = b.paths_totals(&tops);
+        assert_eq!((totals.files, totals.folders, totals.bytes), (1, 1, 20));
     }
 
     #[test]

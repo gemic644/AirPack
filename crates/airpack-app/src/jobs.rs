@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use airpack_core::format::{
     self, Change, CreateOptions, ExtractOptions, ExtractReport, OpenOptions, Selection, Source,
-    TestReport, UpdateOptions, UpdateReport,
+    UpdateOptions, UpdateReport,
 };
 use airpack_core::job::JobCtl;
 use airpack_core::{ArchiveInfo, Error, FormatId};
@@ -38,8 +38,6 @@ pub enum JobDone {
         /// The outcome.
         result: Result<(), Error>,
     },
-    /// A test finished.
-    Tested(Result<TestReport, Error>),
     /// A single entry was extracted for previewing.
     Preview {
         /// The entry path inside the archive.
@@ -51,6 +49,11 @@ pub enum JobDone {
     OpenReady {
         /// The extracted file and the temporary folder holding it.
         result: Result<(PathBuf, tempfile::TempDir), Error>,
+    },
+    /// Entries were extracted into a temporary folder so that they can be dragged out.
+    DragReady {
+        /// The extracted entries and the temporary folder holding them.
+        result: Result<DragPayload, Error>,
     },
     /// An update finished.
     Updated {
@@ -171,36 +174,6 @@ pub fn spawn_create(
     }
 }
 
-/// Starts testing an archive.
-pub fn spawn_test(
-    archive: PathBuf,
-    password: Option<String>,
-    totals: (u64, u64),
-    waker: Waker,
-) -> Job {
-    let (tx, rx) = channel();
-    let ctl = JobCtl::new();
-    ctl.set_totals(totals.0, totals.1);
-    let c = ctl.clone();
-    std::thread::spawn(move || {
-        let result = format::test(
-            &archive,
-            &OpenOptions { password },
-            airpack_core::Limits::default(),
-            &c,
-        );
-        let _ = tx.send(JobDone::Tested(result));
-        waker.wake();
-    });
-    Job {
-        label: "测试归档".into(),
-        ctl,
-        rx,
-        started: Instant::now(),
-        cancellable: true,
-    }
-}
-
 /// Starts adding, removing or renaming entries in an existing archive. `totals` is what the
 /// progress counts up to: the bytes and files being written, zero for what has no size.
 pub fn spawn_update(
@@ -234,6 +207,14 @@ pub fn spawn_update(
         started: Instant::now(),
         cancellable: true,
     }
+}
+
+/// What a drag preparation produced: the entries to hand to another program.
+pub struct DragPayload {
+    /// The extracted top-level entries, each keeping the name it has in the archive.
+    pub paths: Vec<PathBuf>,
+    /// Keeps the extracted entries while the drag is offered. Taken by the caller when used.
+    pub dir: tempfile::TempDir,
 }
 
 /// What a preview job produced.
@@ -295,6 +276,90 @@ fn extract_one(
         return Err(Error::UnsafePath(entry.to_string()));
     }
     Ok((path, dir))
+}
+
+/// Extracts the top-level entries `entries`, all covered by `selection`, into a fresh temporary
+/// folder. Each path returned names the entry itself, so that another program takes it under
+/// the name the archive gives it.
+fn prepare_drag(
+    archive: &std::path::Path,
+    selection: Selection,
+    entries: &[String],
+    password: Option<String>,
+    ctl: &JobCtl,
+) -> Result<DragPayload, Error> {
+    let dir = tempfile::Builder::new()
+        .prefix("airpack-drag-")
+        .tempdir()
+        .map_err(|e| Error::io(std::env::temp_dir(), e))?;
+    let report = format::extract(
+        archive,
+        dir.path(),
+        &ExtractOptions {
+            overwrite: airpack_core::safety::Overwrite::Replace,
+            limits: airpack_core::limits::Limits::default(),
+            selection,
+            password,
+            flatten: false,
+        },
+        ctl,
+    )?;
+    if let Some(unsafe_entry) = report.unsafe_entries.first() {
+        return Err(Error::UnsafePath(unsafe_entry.clone()));
+    }
+    let root = dir
+        .path()
+        .canonicalize()
+        .map_err(|e| Error::io(dir.path(), e))?;
+    let mut paths = Vec::new();
+    for entry in entries {
+        // The names come from the archive. Each is checked before it becomes a path, and what
+        // was written must be inside the folder, as for the preview.
+        let safe = airpack_core::safety::validate(entry)?;
+        let mut path = dir.path().to_path_buf();
+        for part in &safe.parts {
+            path.push(part);
+        }
+        let inside = path
+            .canonicalize()
+            .ok()
+            .is_some_and(|real| real.starts_with(&root));
+        if inside {
+            paths.push(path);
+        }
+    }
+    if paths.is_empty() {
+        return Err(Error::Corrupt("no selected entries were extracted".into()));
+    }
+    Ok(DragPayload { paths, dir })
+}
+
+/// Extracts the top-level entries `entries` so that another program can take them by a drag.
+/// `selection` is every entry they cover, as the engine expects.
+pub fn spawn_drag(
+    archive: PathBuf,
+    selection: Selection,
+    entries: Vec<String>,
+    password: Option<String>,
+    totals: (u64, u64),
+    waker: Waker,
+) -> Job {
+    let (tx, rx) = channel();
+    let ctl = JobCtl::new();
+    ctl.set_totals(totals.0, totals.1);
+    let c = ctl.clone();
+    std::thread::spawn(move || {
+        let result = prepare_drag(&archive, selection, &entries, password, &c);
+        let _ = tx.send(JobDone::DragReady { result });
+        waker.wake();
+    });
+    Job {
+        label: "准备拖出".into(),
+        ctl,
+        rx,
+        started: Instant::now(),
+        cancellable: true,
+    }
 }
 
 /// Extracts one entry and reads its first `limit` bytes for the preview panel.
@@ -451,5 +516,72 @@ mod tests {
         let (path, dir) = extract_one(&archive, "dir/a.txt", None, &JobCtl::new()).unwrap();
         assert!(path.starts_with(dir.path()));
         assert_eq!(std::fs::read(&path).unwrap(), b"hello\n");
+    }
+
+    #[test]
+    fn a_dragged_entry_names_the_file_inside_a_temporary_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("plain.zip");
+        zip_with_entry(&archive, "dir/a.txt", b"hello\n");
+        let entries = vec!["dir/a.txt".to_string()];
+        let payload = prepare_drag(
+            &archive,
+            Selection::Paths(entries.iter().cloned().collect()),
+            &entries,
+            None,
+            &JobCtl::new(),
+        )
+        .unwrap();
+        assert_eq!(payload.paths.len(), 1);
+        assert!(payload.paths[0].starts_with(payload.dir.path()));
+        assert_eq!(payload.paths[0].file_name().unwrap(), "a.txt");
+        assert_eq!(std::fs::read(&payload.paths[0]).unwrap(), b"hello\n");
+    }
+
+    #[test]
+    fn a_drag_name_cannot_reach_outside_the_temporary_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("evil.zip");
+        zip_with_entry(&archive, "../evil.txt", b"owned\n");
+        let ctl = JobCtl::new();
+        for name in [
+            "../evil.txt",
+            "/etc/passwd",
+            "C:/Windows/win.ini",
+            "..\\..\\evil.txt",
+        ] {
+            let entries = vec![name.to_string()];
+            let result = prepare_drag(
+                &archive,
+                Selection::Paths(entries.iter().cloned().collect()),
+                &entries,
+                None,
+                &ctl,
+            );
+            match result {
+                Ok(payload) => {
+                    assert!(payload.paths.is_empty(), "{name}");
+                }
+                Err(err) => assert!(matches!(err, Error::UnsafePath(_)), "{name}: {err}"),
+            }
+        }
+        // Nothing was written beside the archive either.
+        assert!(!tmp.path().join("evil.txt").exists());
+    }
+
+    #[test]
+    fn a_drag_of_nothing_extracted_is_an_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("plain.zip");
+        zip_with_entry(&archive, "dir/a.txt", b"hello\n");
+        let entries = vec!["missing.txt".to_string()];
+        let result = prepare_drag(
+            &archive,
+            Selection::Paths(entries.iter().cloned().collect()),
+            &entries,
+            None,
+            &JobCtl::new(),
+        );
+        assert!(matches!(result, Err(Error::Corrupt(_))));
     }
 }
