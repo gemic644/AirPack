@@ -2705,7 +2705,7 @@ impl AirPack {
         let mut start_prep = false;
         let mut warn_password = false;
         let mut open_path = None;
-        ui.scroll().h_fill().children(|ui| {
+        ui.scroll().w_fill().h_fill().children(|ui| {
             let (_, pane) = ui
                 .column()
                 .w_fill()

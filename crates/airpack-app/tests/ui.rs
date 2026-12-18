@@ -255,6 +255,52 @@ fn preview_snapshot() {
 }
 
 #[test]
+fn a_long_file_name_wraps_in_the_details_pane() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let name = "a_very_long_file_name_without_breaks_0123456789_abcdefghijklmnopqrstuvwxyz_ABCDEFGHIJKLMNOPQRSTUVWXYZ.txt";
+    fs::write(root.join(name), b"x\n").unwrap();
+    let archive = root.join("long.7z");
+    format::create(
+        &archive,
+        FormatId::SevenZip,
+        &[Source {
+            path: root.join(name),
+            name: name.into(),
+            kind: EntryKind::File,
+        }],
+        &CreateOptions {
+            level: Some(1),
+            ..Default::default()
+        },
+        &JobCtl::new(),
+    )
+    .unwrap();
+    let mut h = opened(&archive, (1100.0, 720.0), theme::light());
+    h.app.select_only(name);
+    wait(&mut h, |h| h.app.preview_text().is_some());
+    h.frame();
+    // The details pane shows the name and its path.
+    let labels: Vec<_> = h
+        .all(Role::Label)
+        .into_iter()
+        .filter(|label| label.name() == Some(name) && label.rect().x > 800.0)
+        .collect();
+    assert_eq!(labels.len(), 2);
+    for label in &labels {
+        let rect = label.rect();
+        assert!(
+            rect.right() <= 1100.0,
+            "the name reaches past the window edge: {rect:?}"
+        );
+        assert!(
+            rect.h > 30.0,
+            "the name should wrap onto more than one line: {rect:?}"
+        );
+    }
+}
+
+#[test]
 fn dark_snapshot() {
     let (_tmp, archive) = fixture();
     let mut h = opened(&archive, (1100.0, 720.0), theme::light());
