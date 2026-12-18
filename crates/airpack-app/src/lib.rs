@@ -17,12 +17,26 @@ use airpack_core::format::{Change, CreateOptions, ExtractOptions, ExtractReport,
 use airpack_core::model::EntryKind;
 use airpack_core::safety::Overwrite;
 use airpack_core::{Error, FormatId, Limits, Selection, Source, sources};
+#[cfg(windows)]
+use cpui::accesskit::Role;
 use cpui::{
     Align, App, Appearance, Bitmap, DragEnd, DragOut, FileDialog, FileDialogOutcome, IconName, Key,
     Locale, Options, Response, Shortcut, Sort, TableColumn, Tone, TreeUi, Ui, Waker,
 };
+#[cfg(windows)]
+use cpui::{Place, Side, Widget};
 use state::{Browser, Child, Totals, totals_of};
 use text::{size_text, time_text, totals_text};
+
+/// The PNG of the application's icon.
+#[cfg(windows)]
+const ICON_PNG: &[u8] = include_bytes!("../../../release/icons/airpack.png");
+
+/// The application's icon, or `None` if the PNG that comes with it cannot be read.
+#[cfg(windows)]
+fn app_icon() -> Option<Bitmap> {
+    Bitmap::from_png(ICON_PNG).ok()
+}
 
 /// The suffixes the open dialog offers.
 const FILE_FILTERS: &[&str] = &[
@@ -80,6 +94,9 @@ const DIALOGS: [&str; 7] = [
 
 /// The height of a file list row.
 const ROW_HEIGHT: f32 = 32.0;
+/// The width of a button of the title bar Windows gets in place of the system's.
+#[cfg(windows)]
+const TITLE_BUTTON_WIDTH: f32 = 46.0;
 /// The width of the folder pane when first shown, and the range it can be dragged to.
 const TREE_WIDTH: f32 = 170.0;
 const TREE_MIN: f32 = 130.0;
@@ -453,6 +470,18 @@ pub struct AirPack {
     /// What the rows shown, and the selection, come to.
     shown: Totals,
     chosen: Totals,
+    /// The icon of the title bar.
+    #[cfg(windows)]
+    icon: Option<Bitmap>,
+    /// Whether the window was given the icons of the executable.
+    #[cfg(windows)]
+    icons_set: bool,
+    /// The widget that had the keyboard when a press on the title bar took it away.
+    #[cfg(windows)]
+    keyboard: Option<Response>,
+    /// Whether a press on the title bar has taken the keyboard away, to be given back.
+    #[cfg(windows)]
+    title_pressed: bool,
 }
 
 impl AirPack {
@@ -527,7 +556,166 @@ impl AirPack {
             reloading: false,
             shown: Totals::default(),
             chosen: Totals::default(),
+            #[cfg(windows)]
+            icon: app_icon(),
+            #[cfg(windows)]
+            icons_set: false,
+            #[cfg(windows)]
+            keyboard: None,
+            #[cfg(windows)]
+            title_pressed: false,
         }
+    }
+
+    /// Remembers the widget that has the keyboard, if it is `response`: a press on the title bar
+    /// takes the keyboard away from it, and the pass after gives it back. Only Windows has a
+    /// title bar of the app's own.
+    fn keep(&mut self, response: Option<&Response>) {
+        #[cfg(windows)]
+        if let Some(response) = response.filter(|response| response.focused()) {
+            self.keyboard = Some(*response);
+        }
+        #[cfg(not(windows))]
+        let _ = response;
+    }
+
+    /// A press on the title bar takes the keyboard away from the widget that had it, as a press
+    /// on anything else that takes none does. This gives it back in the pass after the press.
+    #[cfg(windows)]
+    fn keyboard_back(&mut self, ui: &mut Ui<'_>) {
+        if ui.input().pressed {
+            // What has the keyboard as the press lands is what it is taken from; the widgets
+            // that have it tell so as they are drawn.
+            self.keyboard = None;
+            self.title_pressed = false;
+        } else if std::mem::take(&mut self.title_pressed)
+            && let Some(response) = self.keyboard.take()
+        {
+            ui.focus(&response);
+        }
+    }
+
+    /// Gives the window the icons of the executable: the large one the taskbar and Alt+Tab
+    /// show, and the small one. Done once, before the window shows.
+    #[cfg(windows)]
+    fn window_icons(&mut self, ui: &Ui<'_>) {
+        use cpui::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows_sys::Win32::Foundation::{HINSTANCE, HWND};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            ICON_BIG, ICON_SMALL, IMAGE_ICON, LoadImageW, SendMessageW, WM_SETICON,
+        };
+
+        if self.icons_set {
+            return;
+        }
+        let Ok(handle) = ui.window_handle() else {
+            return;
+        };
+        let RawWindowHandle::Win32(window) = handle.as_raw() else {
+            return;
+        };
+        self.icons_set = true;
+        let (Some(module), hwnd) = (window.hinstance, window.hwnd.get() as HWND) else {
+            return;
+        };
+        // The icon has a frame for every size the system asks for at 100%, 150% and 200%: 16,
+        // 24, 32, 48 and 64 pixels.
+        let scale = ui.scale_factor();
+        // SAFETY: `hwnd` is the window being drawn and `module` the executable it belongs to,
+        // which holds the icon as resource 1. The icons are not shared, so they belong to the
+        // window for as long as it lives; the system frees them when the process ends.
+        unsafe {
+            for (kind, logical) in [(ICON_BIG, 32.0), (ICON_SMALL, 16.0)] {
+                let size = (scale * logical).round() as i32;
+                let icon = LoadImageW(
+                    module.get() as HINSTANCE,
+                    std::ptr::without_provenance::<u16>(1),
+                    IMAGE_ICON,
+                    size,
+                    size,
+                    0,
+                );
+                if !icon.is_null() {
+                    SendMessageW(hwnd, WM_SETICON, kind as usize, icon as isize);
+                }
+            }
+        }
+    }
+
+    /// The title bar Windows gets in place of the system's: the icon, the title and the window's
+    /// buttons, over everything else so that a dialog does not take them. Dragging its empty
+    /// space moves the window, a double click there maximizes or restores it, and a right click
+    /// shows the window menu, as on the system's.
+    #[cfg(windows)]
+    fn title_bar(&mut self, ui: &mut Ui<'_>, title: &str) {
+        let theme = ui.theme();
+        let (width, _) = ui.window_size();
+        let maximized = ui.window_maximized();
+        // The row answers for everything in it; the layer around it answers only for itself.
+        let ((_, bar), _) = ui
+            .overlay(Place::Edge(Side::Top))
+            .w(width)
+            .h(theme.control_height)
+            .bg(theme.background)
+            .children_with_response(|ui| {
+                ui.row()
+                    .w_fill()
+                    .h_fill()
+                    .drag_window()
+                    .children_with_response(|ui| {
+                        if let Some(icon) = &self.icon {
+                            let menu = ui
+                                .add(TitleButton::Icon(icon))
+                                .tooltip("窗口菜单")
+                                .aria_role(Role::Button)
+                                .aria_label("窗口菜单")
+                                .response();
+                            if menu.clicked() {
+                                let at = menu.rect();
+                                ui.show_window_menu(at.x, at.bottom());
+                            }
+                        }
+                        ui.text(title).text_sm().truncate().w_fill().ml(4);
+                        if ui
+                            .add(TitleButton::Named(IconName::Minus))
+                            .tooltip("最小化")
+                            .aria_role(Role::Button)
+                            .aria_label("最小化")
+                            .response()
+                            .clicked()
+                        {
+                            ui.minimize_window();
+                        }
+                        let (name, icon) = if maximized {
+                            ("向下还原", IconName::WindowRestore)
+                        } else {
+                            ("最大化", IconName::WindowMaximize)
+                        };
+                        if ui
+                            .add(TitleButton::Named(icon))
+                            .tooltip(name)
+                            .aria_role(Role::Button)
+                            .aria_label(name)
+                            .maximize_button()
+                            .response()
+                            .clicked()
+                        {
+                            ui.set_window_maximized(!maximized);
+                        }
+                        if ui
+                            .add(TitleButton::Named(IconName::Close))
+                            .tooltip("关闭")
+                            .aria_role(Role::Button)
+                            .aria_label("关闭")
+                            .response()
+                            .clicked()
+                        {
+                            ui.request_close();
+                        }
+                    })
+            });
+        // A press anywhere on the bar takes the keyboard away; `keyboard_back` gives it back.
+        self.title_pressed |= bar.pressed() && ui.input().pressed;
     }
 
     /// Shows a message in the status bar for a while.
@@ -1814,6 +2002,7 @@ impl AirPack {
             );
         });
         self.filter_response = filter;
+        self.keep(filter.as_ref());
         match step {
             Some(Step::Back) => self.go_back(),
             Some(Step::Forward) => self.go_forward(),
@@ -1829,17 +2018,23 @@ impl AirPack {
         };
         let current = browser.dir.clone();
         let name = browser.name();
+        let mut held = None;
         ui.scroll().h_fill().children(|ui| {
             ui.column().w_fill().p(6).children(|ui| {
                 ui.tree(&mut self.tree_current)
                     .expanded(&mut self.tree_open)
                     .children(|tree| {
-                        tree.item(String::new(), name)
+                        let root = tree
+                            .item(String::new(), name)
                             .icon(IconName::FileArchive)
-                            .children(|tree| tree_items(tree, browser, "", 1));
+                            .children(|tree| tree_items(tree, browser, "", 1, &mut held));
+                        if root.focused() {
+                            held = Some(root);
+                        }
                     });
             });
         });
+        self.keep(held.as_ref());
         if let Some(dir) = self.tree_current.clone()
             && dir != current
         {
@@ -2302,6 +2497,7 @@ impl AirPack {
         } else {
             out.picked = Some(Picked::Clear);
         }
+        self.keep(Some(&response));
         if restart {
             self.restart_list();
         }
@@ -2861,6 +3057,7 @@ impl AirPack {
         }
         let first = std::mem::take(&mut self.dialog_focus);
         let mut answer = Answer::None;
+        let mut held = None;
         let unlock = matches!(pending, PasswordFor::Unlock);
         ui.dialog(DIALOG_PASSWORD).title("需要密码").children(|ui| {
             ui.text(if unlock {
@@ -2873,6 +3070,7 @@ impl AirPack {
             if first {
                 ui.focus(&field);
             }
+            held = field.focused().then_some(field);
             if field.submitted() {
                 answer = Answer::Ok;
             }
@@ -2889,6 +3087,7 @@ impl AirPack {
                 }
             });
         });
+        self.keep(held.as_ref());
         let dismissed = ui.dialog_dismissed(DIALOG_PASSWORD);
         match answer {
             Answer::Ok if self.pwd_input.is_empty() => {
@@ -2955,6 +3154,7 @@ impl AirPack {
         let first = std::mem::take(&mut self.dialog_focus);
         let selected = self.browser.as_ref().map_or(0, |b| b.selected.len());
         let mut answer = Answer::None;
+        let mut held = None;
         ui.dialog(DIALOG_EXTRACT).title("解压").children(|ui| {
             ui.text("解压到").muted();
             ui.row().gap(8).children(|ui| {
@@ -2962,6 +3162,7 @@ impl AirPack {
                 if first && !quick {
                     ui.focus(&dest);
                 }
+                held = dest.focused().then_some(dest);
                 if dest.submitted() {
                     answer = Answer::Ok;
                 }
@@ -2988,6 +3189,7 @@ impl AirPack {
             if first && quick {
                 ui.focus(&secret);
             }
+            held = secret.focused().then_some(secret).or(held);
             if secret.submitted() {
                 answer = Answer::Ok;
             }
@@ -3008,6 +3210,7 @@ impl AirPack {
                 }
             });
         });
+        self.keep(held.as_ref());
         let dismissed = ui.dialog_dismissed(DIALOG_EXTRACT);
         match answer {
             Answer::Ok if self.extract.dest.trim().is_empty() => {
@@ -3047,6 +3250,7 @@ impl AirPack {
         let level = usize::from(self.create.level.min(9));
         let suffix = self.create.format.suffix();
         let mut answer = Answer::None;
+        let mut held = None;
         ui.dialog(DIALOG_CREATE).title("新建归档").children(|ui| {
             ui.text("归档文件").muted();
             ui.row().gap(8).children(|ui| {
@@ -3054,6 +3258,7 @@ impl AirPack {
                 if first {
                     ui.focus(&dest);
                 }
+                held = dest.focused().then_some(dest);
                 if dest.submitted() {
                     answer = Answer::Ok;
                 }
@@ -3107,42 +3312,46 @@ impl AirPack {
             }
             if caps.dictionary {
                 ui.text("字典大小（留空为自动）").muted();
-                if ui
+                let field = ui
                     .text_input(&mut self.create.dictionary)
                     .placeholder("32m")
-                    .submitted()
-                {
+                    .response();
+                held = field.focused().then_some(field).or(held);
+                if field.submitted() {
                     answer = Answer::Ok;
                 }
             }
             if caps.solid {
                 ui.text("solid 块大小（留空为 64m，off 为每个文件单独一块）")
                     .muted();
-                if ui
+                let field = ui
                     .text_input(&mut self.create.solid)
                     .placeholder("64m 或 off")
-                    .submitted()
-                {
+                    .response();
+                held = field.focused().then_some(field).or(held);
+                if field.submitted() {
                     answer = Answer::Ok;
                 }
             }
             if caps.threads {
                 ui.text("编码线程（留空为自动）").muted();
-                if ui
+                let field = ui
                     .text_input(&mut self.create.threads)
                     .placeholder("自动")
-                    .submitted()
-                {
+                    .response();
+                held = field.focused().then_some(field).or(held);
+                if field.submitted() {
                     answer = Answer::Ok;
                 }
             }
             if caps.encryption {
                 ui.text("密码（留空则不加密）").muted();
-                if ui
+                let field = ui
                     .text_input(&mut self.create.password)
                     .password()
-                    .submitted()
-                {
+                    .response();
+                held = field.focused().then_some(field).or(held);
+                if field.submitted() {
                     answer = Answer::Ok;
                 }
             }
@@ -3160,6 +3369,7 @@ impl AirPack {
                 }
             });
         });
+        self.keep(held.as_ref());
         let dismissed = ui.dialog_dismissed(DIALOG_CREATE);
         match answer {
             Answer::Ok => match self.create_request() {
@@ -3189,6 +3399,7 @@ impl AirPack {
         }
         let first = std::mem::take(&mut self.dialog_focus);
         let mut answer = Answer::None;
+        let mut held = None;
         ui.dialog(DIALOG_ADD).title("添加到归档").children(|ui| {
             ui.text("选择要添加的文件或文件夹。").muted();
             ui.row().gap(8).children(|ui| {
@@ -3231,11 +3442,13 @@ impl AirPack {
                     // Enter confirms once the dialog is open.
                     ui.focus(&confirm);
                 }
+                held = confirm.focused().then_some(confirm);
                 if confirm.clicked() {
                     answer = Answer::Ok;
                 }
             });
         });
+        self.keep(held.as_ref());
         let dismissed = ui.dialog_dismissed(DIALOG_ADD);
         match answer {
             Answer::Ok => match self.add_changes() {
@@ -3266,6 +3479,7 @@ impl AirPack {
         }
         let first = std::mem::take(&mut self.dialog_focus);
         let mut answer = Answer::None;
+        let mut held = None;
         ui.dialog(DIALOG_RENAME).title("重命名").children(|ui| {
             let field = ui.text_input(&mut self.rename_input).response();
             if first {
@@ -3278,6 +3492,7 @@ impl AirPack {
                 ui.focus(&field);
                 ui.select_text(&field, 0..stem);
             }
+            held = field.focused().then_some(field);
             if field.submitted() {
                 answer = Answer::Ok;
             }
@@ -3293,6 +3508,7 @@ impl AirPack {
                 }
             });
         });
+        self.keep(held.as_ref());
         let dismissed = ui.dialog_dismissed(DIALOG_RENAME);
         match answer {
             Answer::Ok => match self.rename_changes(&from, &self.rename_input) {
@@ -3477,6 +3693,7 @@ fn tree_items<'t, 'a>(
     browser: &Browser,
     dir: &str,
     depth: usize,
+    held: &mut Option<Response>,
 ) {
     if depth > MAX_TREE_DEPTH {
         return;
@@ -3488,11 +3705,51 @@ fn tree_items<'t, 'a>(
             format!("{dir}/{name}")
         };
         let item = tree.item(path.clone(), name).icon(IconName::Folder);
-        if browser.subdirs(&path).is_empty() {
-            item.show();
+        let response = if browser.subdirs(&path).is_empty() {
+            item.show()
         } else {
-            item.children(|tree| tree_items(tree, browser, &path, depth + 1));
+            item.children(|tree| tree_items(tree, browser, &path, depth + 1, held))
+        };
+        if response.focused() {
+            *held = Some(response);
         }
+    }
+}
+
+/// What a button of the title bar shows: one of the framework's icons or the window's own. The
+/// button takes no keyboard focus, as the buttons of the system's title bar do not.
+#[cfg(windows)]
+enum TitleButton<'a> {
+    /// One of the framework's icons.
+    Named(IconName),
+    /// The window's icon.
+    Icon(&'a Bitmap),
+}
+
+#[cfg(windows)]
+impl Widget for TitleButton<'_> {
+    fn show(self, ui: &mut Ui<'_>) -> Response {
+        let theme = ui.theme();
+        let height = theme.control_height;
+        let width = match self {
+            TitleButton::Named(_) => TITLE_BUTTON_WIDTH,
+            TitleButton::Icon(_) => height,
+        };
+        let (_, response) = ui
+            .row()
+            .size(width, height)
+            .center()
+            .hover(|style| style.bg(theme.muted))
+            .active(|style| style.bg(theme.border))
+            .children_with_response(|ui| match self {
+                TitleButton::Named(name) => {
+                    ui.icon(name).size(16);
+                }
+                TitleButton::Icon(bitmap) => {
+                    ui.image(bitmap).size(16.0, 16.0);
+                }
+            });
+        response
     }
 }
 
@@ -3603,6 +3860,8 @@ fn fit_picture(width: u32, height: u32, room: f32) -> (f32, f32) {
 impl App for AirPack {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.now = ui.elapsed();
+        #[cfg(windows)]
+        self.window_icons(ui);
         if !self.started {
             self.started = true;
             // The framework's own text (Cancel, Clear, the titles of file dialogs) follows the
@@ -3637,10 +3896,18 @@ impl App for AirPack {
                 self.open_dropped(path, waker.clone());
             }
         }
+        #[cfg(windows)]
+        self.keyboard_back(ui);
         self.keys(ui);
 
-        ui.set_title(self.title());
+        let title = self.title();
+        ui.set_title(&title);
+        #[cfg(windows)]
+        let bar_height = ui.theme().control_height;
         ui.column().w_fill().h_fill().children(|ui| {
+            // The title bar is drawn over this space.
+            #[cfg(windows)]
+            ui.row().h(bar_height).children(|_| {});
             self.top_bar(ui);
             ui.separator();
             if self.browser.is_some() {
@@ -3653,6 +3920,8 @@ impl App for AirPack {
         ui.separator();
         self.status_bar(ui);
         self.dialogs(ui);
+        #[cfg(windows)]
+        self.title_bar(ui, &title);
 
         if !ui.input().down && !self.drag_in_flight {
             self.settle_drag();
@@ -3757,6 +4026,9 @@ pub fn window_options() -> Options {
         .min_size(920, 520)
         .themes(theme::light(), theme::dark())
         .appearance(Appearance::System)
+        // Windows draws a title bar of the app's own over the window instead of the system's;
+        // the other platforms keep the system's.
+        .decorations(!cfg!(windows))
 }
 
 /// Runs the application, opening `start` if the command line gave one.
@@ -3967,5 +4239,10 @@ mod tests {
         let options = window_options();
         assert!(!options.themes.0.is_dark());
         assert!(options.themes.1.is_dark());
+    }
+
+    #[test]
+    fn the_window_is_opened_with_the_system_title_bar_only_off_windows() {
+        assert_eq!(window_options().decorations, !cfg!(windows));
     }
 }

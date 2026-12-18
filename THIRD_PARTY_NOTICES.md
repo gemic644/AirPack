@@ -21,6 +21,7 @@ apply to their own code.
 | minisign, minisign-verify, base64 | MIT; MIT; MIT OR Apache-2.0 | Update signing and verification |
 | windows-sys | MIT OR Apache-2.0 | Windows file replacement, registry integration and folder picker |
 | windows, windows-core | MIT OR Apache-2.0 | Classic context-menu Shell extension |
+| embed-resource | MIT | Embedding the application icon in the Windows executable (build time) |
 
 ## Test fixtures
 

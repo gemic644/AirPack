@@ -20,6 +20,9 @@ airpack-core.workspace = true
 cpui = { version = "=0.3.0", features = ["jpeg", "png"] }
 tempfile.workspace = true
 
+[build-dependencies]
+embed-resource = "3.0.12"
+
 [dev-dependencies]
 cpui-test = "=0.3.0"
 tempfile.workspace = true

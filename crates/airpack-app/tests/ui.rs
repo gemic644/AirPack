@@ -1246,3 +1246,136 @@ fn the_preview_card_drags_its_file_out_as_before() {
     assert_eq!(dragged_names(&h), ["readme.txt"]);
     assert_eq!(fs::read(&paths[0]).unwrap(), b"hello\nworld\n");
 }
+
+/// A point in the title bar's empty space, between its title and its buttons.
+#[cfg(windows)]
+fn title_bar(h: &Harness<AirPack>) -> (f32, f32) {
+    let minimize = h.get(Role::Button, "最小化").rect();
+    (minimize.x / 2.0, minimize.y + minimize.h / 2.0)
+}
+
+/// An app with nothing open, in a window of the size the reference images have.
+fn closed() -> Harness<AirPack> {
+    let mut h = Harness::with(
+        setup().size(1100.0, 720.0).theme(theme::light()),
+        AirPack::new(None),
+    );
+    h.frame();
+    h
+}
+
+#[test]
+fn the_title_bar_is_drawn_only_on_windows() {
+    let h = closed();
+    for name in ["窗口菜单", "最小化", "最大化", "关闭"] {
+        assert_eq!(
+            h.find(Role::Button, name).is_some(),
+            cfg!(windows),
+            "{name}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn the_buttons_of_the_title_bar_do_what_they_say() {
+    let mut h = closed();
+    assert!(h.click(Role::Button, "最小化").minimize_window);
+    assert_eq!(h.click(Role::Button, "最大化").window_maximized, Some(true));
+    assert!(h.click(Role::Button, "关闭").request_close);
+    // The icon opens the window menu under the pointer.
+    let icon = h.get(Role::Button, "窗口菜单").rect();
+    let menu = h.click_at((icon.x + icon.w / 2.0, icon.y + icon.h / 2.0));
+    assert!(menu.window_menu.is_some());
+    // None of them takes the keyboard, as on the system's title bar: Enter, which activates
+    // a button that has it, does nothing.
+    assert!(h.focused().is_none());
+    let enter = h.key(Key::Enter);
+    assert!(!enter.request_close && !enter.minimize_window);
+}
+
+#[cfg(windows)]
+#[test]
+fn the_title_bar_moves_and_maximizes_the_window_as_the_system_one_does() {
+    let mut h = closed();
+    let at = title_bar(&h);
+    // Dragging its empty space moves the window. The press starts elsewhere than the clicks
+    // below, which otherwise count towards them.
+    let from = (at.0 - 40.0, at.1);
+    h.press_at(from);
+    assert!(h.move_to(at).drag_window);
+    h.release_at(at);
+    // A double click there maximizes or restores it.
+    h.click_at(at);
+    assert!(h.click_at(at).title_bar_double_click);
+    // A right click there shows the window menu.
+    assert!(h.secondary_click_at(at).window_menu.is_some());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_press_on_the_title_bar_keeps_the_keyboard_on_the_list() {
+    let (_tmp, archive) = fixture();
+    let mut h = opened(&archive, (1100.0, 720.0), theme::light());
+    h.app.enter_dir("files");
+    h.frame();
+    h.click_at(row(&h, "data.bin"));
+    h.click_at(title_bar(&h));
+    // The keys still go to the list: F2 renames the selected row.
+    h.key(Key::F2);
+    assert!(h.find(Role::Dialog, "重命名").is_some());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_press_on_the_title_bar_keeps_the_keyboard_in_a_dialog() {
+    let (_tmp, archive) = fixture();
+    let mut h = opened(&archive, (1100.0, 720.0), theme::light());
+    h.app.enter_dir("files");
+    h.frame();
+    h.click_at(row(&h, "data.bin"));
+    h.key(Key::F2);
+    assert!(h.find(Role::Dialog, "重命名").is_some());
+    // The bar is above the dialog's backdrop: the press neither closes it nor takes the
+    // keyboard from its text box.
+    h.click_at(title_bar(&h));
+    assert!(h.find(Role::Dialog, "重命名").is_some());
+    h.shortcut(Shortcut::command('a'));
+    h.type_text("archive.bin");
+    assert_eq!(h.only(Role::TextInput).node.value(), Some("archive.bin"));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_press_on_the_title_bar_keeps_the_keyboard_in_the_filter() {
+    let (_tmp, archive) = fixture();
+    let mut h = opened(&archive, (1100.0, 720.0), theme::light());
+    h.app.enter_dir("files");
+    h.frame();
+    h.shortcut(Shortcut::command('f'));
+    h.click_at(title_bar(&h));
+    // The filter still takes what is typed, and Backspace edits it.
+    h.type_text("notex");
+    h.frame();
+    assert_eq!(h.app.row_names(), Vec::<&str>::new());
+    h.key(Key::Backspace);
+    h.frame();
+    assert_eq!(h.app.row_names(), ["notes.md"]);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_press_on_the_title_bar_keeps_the_keyboard_in_the_tree() {
+    let (_tmp, archive) = fixture();
+    let mut h = opened(&archive, (1100.0, 720.0), theme::light());
+    h.app.enter_dir("files/sub");
+    h.frame();
+    h.click(Role::TreeItem, "empty");
+    h.frame();
+    assert_eq!(h.app.current_dir(), "files/empty");
+    h.click_at(title_bar(&h));
+    // The keys still go to the tree: Down goes to the folder below, which the list would
+    // not do.
+    h.key(Key::Down);
+    assert_eq!(h.app.current_dir(), "files/sub");
+}
