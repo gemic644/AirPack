@@ -1049,8 +1049,22 @@ mod shell {
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
-        RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW,
+        RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW,
     };
+
+    /// The ProgID used for archives opened with AirPack.
+    const PROG_ID: &str = "AirPack.Archive";
+    /// Where Windows Settings reads AirPack's default-app capabilities.
+    const CAPABILITIES_KEY: &str = "Software\\AirPack\\Capabilities";
+    /// Where default apps register their capabilities.
+    const REGISTERED_APPLICATIONS: &str = "Software\\RegisteredApplications";
+
+    fn app_exe_name(gui: &Path) -> String {
+        gui.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("airpack-app.exe")
+            .to_string()
+    }
 
     fn wide(s: &str) -> Vec<u16> {
         std::ffi::OsStr::new(s)
@@ -1107,6 +1121,92 @@ mod shell {
     fn delete_tree(key_path: &str) {
         let sub = wide(key_path);
         unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, sub.as_ptr()) };
+    }
+
+    fn delete_value(key_path: &str, name: &str) {
+        let sub = wide(key_path);
+        let mut key: HKEY = null_mut();
+        let status =
+            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_WRITE, &mut key) };
+        if status != ERROR_SUCCESS {
+            return;
+        }
+        let name_w = wide(name);
+        unsafe {
+            RegDeleteValueW(key, name_w.as_ptr());
+            RegCloseKey(key);
+        }
+    }
+
+    /// Registers AirPack as an app that can open archives, so Windows Settings > Default apps
+    /// lists it under "Choose defaults by file type" without browsing for the executable.
+    fn register_default_app(gui: &Path) -> io::Result<()> {
+        let exe = app_exe_name(gui);
+        let command = format!("\"{}\" \"%1\"", gui.display());
+        let icon = format!("\"{}\",0", gui.display());
+
+        let prog = format!("Software\\Classes\\{PROG_ID}");
+        set_string(&prog, "", "AirPack Archive")?;
+        set_string(&format!("{prog}\\DefaultIcon"), "", &icon)?;
+        set_string(&format!("{prog}\\shell\\open\\command"), "", &command)?;
+
+        let app_key = format!("Software\\Classes\\Applications\\{exe}");
+        set_string(&app_key, "", "AirPack")?;
+        set_string(&app_key, "FriendlyAppName", "AirPack")?;
+        set_string(&app_key, "ApplicationCompany", "AirPack")?;
+        set_string(&app_key, "DefaultIcon", &icon)?;
+        set_string(&format!("{app_key}\\shell\\open\\command"), "", &command)?;
+
+        set_string(CAPABILITIES_KEY, "ApplicationName", "AirPack")?;
+        set_string(
+            CAPABILITIES_KEY,
+            "ApplicationDescription",
+            "Open and create archives",
+        )?;
+        set_string(CAPABILITIES_KEY, "ApplicationIcon", &icon)?;
+        set_string(REGISTERED_APPLICATIONS, "AirPack", CAPABILITIES_KEY)?;
+
+        let file_associations = format!("{CAPABILITIES_KEY}\\FileAssociations");
+        let supported = format!("{app_key}\\SupportedTypes");
+        for ext in ARCHIVE_EXTENSIONS {
+            let dot = format!(".{ext}");
+            set_string(
+                &format!("Software\\Classes\\{dot}\\OpenWithProgids"),
+                PROG_ID,
+                "",
+            )?;
+            set_string(&supported, &dot, "")?;
+            set_string(&file_associations, &dot, PROG_ID)?;
+        }
+        Ok(())
+    }
+
+    fn unregister_default_app(gui: &Path) {
+        let exe = app_exe_name(gui);
+        delete_tree(&format!("Software\\Classes\\{PROG_ID}"));
+        delete_tree(&format!("Software\\Classes\\Applications\\{exe}"));
+        delete_tree(CAPABILITIES_KEY);
+        delete_value(REGISTERED_APPLICATIONS, "AirPack");
+        for ext in ARCHIVE_EXTENSIONS {
+            let dot = format!(".{ext}");
+            delete_value(
+                &format!("Software\\Classes\\{dot}\\OpenWithProgids"),
+                PROG_ID,
+            );
+        }
+    }
+
+    fn notify_associations_changed() {
+        use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+        // SAFETY: with SHCNF_IDLIST both item pointers are unused and may be null.
+        unsafe {
+            SHChangeNotify(
+                SHCNE_ASSOCCHANGED as i32,
+                SHCNF_IDLIST,
+                std::ptr::null(),
+                std::ptr::null(),
+            );
+        }
     }
 
     fn register_clsid(guid: u128, title: &str, dll: &Path) -> io::Result<()> {
@@ -1177,10 +1277,13 @@ mod shell {
         for spec in COMMANDS {
             register_clsid(spec.guid, spec.title, &dll)?;
         }
+        register_default_app(&gui)?;
+        notify_associations_changed();
         Ok(())
     }
 
     pub fn unintegrate() -> io::Result<()> {
+        let (_, gui) = exe_paths();
         for menu in MENUS {
             match menu.scope {
                 Scope::Archive => {
@@ -1207,7 +1310,9 @@ mod shell {
                 clsid_text(spec.guid)
             ));
         }
+        unregister_default_app(&gui);
         remove_legacy();
+        notify_associations_changed();
         Ok(())
     }
 }
