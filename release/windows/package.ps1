@@ -131,7 +131,7 @@ if (-not (Test-Path $msi)) { throw "missing $msi" }
 Remove-Item -Force ([IO.Path]::ChangeExtension($msi, ".wixpdb")) -ErrorAction SilentlyContinue
 
 if ($Verify) {
-    $integrationKey = "HKCU:\Software\Classes\SystemFileAssociations\.zip\shell\AirPack"
+    $integrationKey = "HKCU:\Software\Classes\*\shell\AirPack"
     $requiredFiles = @("airpack.exe", "airpack-app.exe", "airpack_shell.dll", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md")
 
     # NSIS silent install, integration check and silent uninstall.
@@ -145,13 +145,13 @@ if ($Verify) {
     if ((& (Join-Path $nsisDir "airpack.exe") version).Trim() -ne "AirPack $Version") {
         throw "NSIS: installed airpack reports the wrong version"
     }
-    if (-not (Test-Path $integrationKey)) { throw "NSIS: shell integration was not registered" }
+    if (-not (Test-Path -LiteralPath $integrationKey)) { throw "NSIS: shell integration was not registered" }
     $process = Start-Process -FilePath (Join-Path $nsisDir "uninstall.exe") -ArgumentList "/S" -Wait -PassThru
     if ($process.ExitCode -ne 0) { throw "NSIS uninstallation failed: $($process.ExitCode)" }
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
     while ((Test-Path $nsisDir) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
     if (Test-Path $nsisDir) { throw "NSIS: installation directory still exists after uninstall" }
-    if (Test-Path $integrationKey) { throw "NSIS: shell integration was not removed" }
+    if (Test-Path -LiteralPath $integrationKey) { throw "NSIS: shell integration was not removed" }
 
     # MSI silent install, integration check and silent uninstall.
     $msiDir = Join-Path $env:TEMP "AirPack MSI Test"
@@ -164,10 +164,10 @@ if ($Verify) {
     if ((& (Join-Path $msiDir "airpack.exe") version).Trim() -ne "AirPack $Version") {
         throw "MSI: installed airpack reports the wrong version"
     }
-    if (-not (Test-Path $integrationKey)) { throw "MSI: shell integration was not registered" }
+    if (-not (Test-Path -LiteralPath $integrationKey)) { throw "MSI: shell integration was not registered" }
     $process = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /norestart" -Wait -PassThru
     if ($process.ExitCode -notin @(0, 1641, 3010)) { throw "MSI uninstallation failed: $($process.ExitCode)" }
-    if (Test-Path $integrationKey) { throw "MSI: shell integration was not removed" }
+    if (Test-Path -LiteralPath $integrationKey) { throw "MSI: shell integration was not removed" }
     foreach ($name in $requiredFiles) {
         if (Test-Path (Join-Path $msiDir $name)) { throw "MSI: uninstall left $name behind" }
     }
