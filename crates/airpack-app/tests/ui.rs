@@ -503,22 +503,24 @@ fn dragging_a_column_edge_to_the_right_widens_the_column_to_the_right() {
     let mut h = opened(&archive, (1100.0, 720.0), theme::light());
     h.frame();
     let name_before = h.get(Role::Splitter, "名称").rect();
-    let modified_before = h.get(Role::Splitter, "修改时间").rect();
+    // The last column has no trailing resize handle that would look like an empty column.
+    assert!(h.find(Role::Splitter, "修改时间").is_none());
+    let kind_before = h.get(Role::Splitter, "类型").rect();
     let at = (
-        modified_before.x + modified_before.w / 2.0,
-        modified_before.y + modified_before.h / 2.0,
+        kind_before.x + kind_before.w / 2.0,
+        kind_before.y + kind_before.h / 2.0,
     );
     h.press_at(at);
     h.move_to((at.0 + 40.0, at.1));
     h.frame();
     let name_after = h.get(Role::Splitter, "名称").rect();
-    let modified_after = h.get(Role::Splitter, "修改时间").rect();
+    let kind_after = h.get(Role::Splitter, "类型").rect();
     assert!(
         (name_after.x - name_before.x).abs() < 1.0,
         "the name column should keep its width"
     );
     assert!(
-        (modified_after.x - (modified_before.x + 40.0)).abs() < 5.0,
+        (kind_after.x - (kind_before.x + 40.0)).abs() < 5.0,
         "the dragged edge should follow the pointer"
     );
     h.release_at((at.0 + 40.0, at.1));
@@ -1613,4 +1615,109 @@ fn a_press_on_the_title_bar_keeps_the_keyboard_in_the_tree() {
     // not do.
     h.key(Key::Down);
     assert_eq!(h.app.current_dir(), "files/sub");
+}
+
+#[test]
+fn compress_sources_open_the_create_dialog_prefilled() {
+    let tmp = tempfile::tempdir().unwrap();
+    let exe = tmp.path().join("app.exe");
+    fs::write(&exe, b"exe").unwrap();
+    let expected_dest = tmp.path().join("app.7z");
+    let mut h = Harness::with(
+        setup().size(1100.0, 720.0).theme(theme::light()),
+        AirPack::with_settings(
+            None,
+            Settings {
+                auto_update: false,
+                ..Default::default()
+            },
+            None,
+        )
+        .with_compress_sources(vec![exe.clone()]),
+    );
+    h.frame();
+    assert!(h.find(Role::Dialog, "新建归档").is_some());
+    assert!(has_text(&h, &exe.display().to_string()));
+    let values: Vec<String> = h
+        .all(Role::TextInput)
+        .iter()
+        .filter_map(|input| input.node.value().map(str::to_string))
+        .collect();
+    assert!(
+        values
+            .iter()
+            .any(|value| value == &expected_dest.display().to_string()),
+        "{values:?}"
+    );
+    let dest_input = h
+        .all(Role::TextInput)
+        .into_iter()
+        .find(|input| input.node.value() == Some(expected_dest.display().to_string().as_str()))
+        .unwrap();
+    assert!(
+        dest_input.rect().w > 200.0,
+        "the destination field is too narrow: {}",
+        dest_input.rect().w
+    );
+    // The last text field is the split-volume size; 100 bytes splits this small archive.
+    let volume = h.all(Role::TextInput).last().unwrap().center();
+    h.click_at(volume);
+    h.type_text("100");
+    h.frame();
+    h.click(Role::Button, "创建");
+    h.frame();
+    let first = tmp.path().join("app.7z.001");
+    wait(&mut h, |h| first.exists() && !h.app.is_busy());
+    assert!(first.exists(), "{:?}", h.app.last_error());
+    assert!(h.find(Role::Dialog, "新建归档").is_none());
+    let (joined, _guard) = airpack_core::volumes::join(&first).unwrap();
+    let info =
+        airpack_core::format::list(&joined, &airpack_core::format::OpenOptions::default()).unwrap();
+    assert!(info.entries.iter().any(|entry| entry.path == "app.exe"));
+}
+
+#[test]
+fn compression_panel_creates_tar_gz_and_updates_the_destination() {
+    let tmp = tempfile::tempdir().unwrap();
+    let exe = tmp.path().join("app.exe");
+    fs::write(&exe, b"exe").unwrap();
+    let mut h = Harness::with(
+        setup().size(1100.0, 720.0).theme(theme::light()),
+        AirPack::with_settings(
+            None,
+            Settings {
+                auto_update: false,
+                ..Default::default()
+            },
+            None,
+        )
+        .with_compress_sources(vec![exe]),
+    );
+    h.frame();
+    let format = h.all(Role::ComboBox)[0].center();
+    h.click_at(format);
+    h.frame();
+    h.click(Role::ListBoxOption, "tar.gz");
+    h.frame();
+    assert_eq!(h.only(Role::ComboBox).node.value(), Some("tar.gz"));
+    let expected = tmp.path().join("app.tar.gz");
+    let values: Vec<String> = h
+        .all(Role::TextInput)
+        .iter()
+        .filter_map(|input| input.node.value().map(str::to_string))
+        .collect();
+    assert!(
+        values
+            .iter()
+            .any(|value| value == &expected.display().to_string()),
+        "{values:?}"
+    );
+    h.click(Role::Button, "创建");
+    h.frame();
+    wait(&mut h, |h| expected.exists() && !h.app.is_busy());
+    assert!(expected.exists(), "{:?}", h.app.last_error());
+    let info = airpack_core::format::list(&expected, &airpack_core::format::OpenOptions::default())
+        .unwrap();
+    assert_eq!(info.format, FormatId::TarGz);
+    assert!(info.entries.iter().any(|entry| entry.path == "app.exe"));
 }

@@ -13,7 +13,7 @@ use airpack_core::format::{
     UpdateOptions, UpdateReport,
 };
 use airpack_core::job::JobCtl;
-use airpack_core::{ArchiveInfo, Error, FormatId};
+use airpack_core::{ArchiveInfo, Error, FormatId, volumes};
 use cpui::Waker;
 
 /// The result of one background job.
@@ -35,6 +35,8 @@ pub enum JobDone {
         path: PathBuf,
         /// The password used.
         password: Option<String>,
+        /// Whether the archive was split into volumes.
+        split: bool,
         /// The outcome.
         result: Result<(), Error>,
     },
@@ -141,12 +143,13 @@ pub fn spawn_extract(
     }
 }
 
-/// Starts creating an archive.
+/// Starts creating an archive, splitting it into `volume`-byte parts when given.
 pub fn spawn_create(
     dest: PathBuf,
     format_id: FormatId,
     sources: Vec<Source>,
     options: CreateOptions,
+    volume: Option<u64>,
     totals: (u64, u64),
     waker: Waker,
 ) -> Job {
@@ -156,11 +159,13 @@ pub fn spawn_create(
     let c = ctl.clone();
     let p = dest.clone();
     let pw = options.password.clone();
+    let split = volume.is_some();
     std::thread::spawn(move || {
-        let result = format::create(&p, format_id, &sources, &options, &c);
+        let result = create_archive(&p, format_id, &sources, &options, volume, &c);
         let _ = tx.send(JobDone::Created {
             path: p,
             password: pw,
+            split,
             result,
         });
         waker.wake();
@@ -172,6 +177,40 @@ pub fn spawn_create(
         started: Instant::now(),
         cancellable: true,
     }
+}
+
+/// Creates an archive, writing it to a scratch file first when it is split into volumes.
+fn create_archive(
+    dest: &std::path::Path,
+    format_id: FormatId,
+    sources: &[Source],
+    options: &CreateOptions,
+    volume: Option<u64>,
+    ctl: &JobCtl,
+) -> Result<(), Error> {
+    let Some(size) = volume else {
+        return format::create(dest, format_id, sources, options, ctl);
+    };
+    let parent = dest
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let scratch = tempfile::Builder::new()
+        .prefix(".airpack-vol-")
+        .tempfile_in(parent)
+        .map_err(|e| Error::io(parent, e))?
+        .into_temp_path();
+    let _ = std::fs::remove_file(&scratch);
+    format::create(scratch.as_ref(), format_id, sources, options, ctl)?;
+    let parts = volumes::split(scratch.as_ref(), dest, size)?;
+    let (joined, _guard) = volumes::join(&parts[0])?;
+    format::list(
+        &joined,
+        &OpenOptions {
+            password: options.password.clone(),
+        },
+    )?;
+    Ok(())
 }
 
 /// Starts adding, removing or renaming entries in an existing archive. `totals` is what the

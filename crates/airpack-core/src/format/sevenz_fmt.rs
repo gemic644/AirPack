@@ -5,7 +5,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use sevenz_rust2::encoder_options::{AesEncoderOptions, EncoderOptions, Lzma2Options};
+use sevenz_rust2::encoder_options::{AesEncoderOptions, EncoderOptions, Lzma2Options, LzmaOptions};
 use sevenz_rust2::{
     ArchiveEntry, ArchiveReader, BlockDecoder, EncoderConfiguration, EncoderMethod, NtTime,
     Password, SourceReader,
@@ -393,14 +393,22 @@ fn validate_options(
 
 fn content_methods(
     level: u8,
+    method: super::Method,
     dictionary: Option<u32>,
     threads: Option<u32>,
     ctl: &JobCtl,
 ) -> Vec<EncoderConfiguration> {
-    if level == 0 {
+    if level == 0 || method == super::Method::Store {
         return vec![EncoderConfiguration::new(EncoderMethod::COPY)];
     }
     let dict = dictionary.unwrap_or_else(|| dict_for_level(level));
+    if method == super::Method::Lzma {
+        let mut opts = LzmaOptions::from_level(u32::from(level));
+        opts.set_dictionary_size(dict);
+        return vec![
+            EncoderConfiguration::new(EncoderMethod::LZMA).with_options(EncoderOptions::Lzma(opts)),
+        ];
+    }
     let threads = threads.unwrap_or_else(|| threads_for(dict));
     let chunk = u64::from(dict).max(16 * 1024 * 1024);
     let mut opts = Lzma2Options::from_level_mt(u32::from(level), threads.max(1), chunk);
@@ -543,7 +551,13 @@ fn create_inner(
     validate_options(options.dictionary, options.solid_block, options.threads)?;
     let level = options.level.unwrap_or(5).min(9);
     let mut writer = sevenz_rust2::ArchiveWriter::create(dest).map_err(|e| map_error(e, false))?;
-    let mut methods = content_methods(level, options.dictionary, options.threads, ctl);
+    let mut methods = content_methods(
+        level,
+        options.method,
+        options.dictionary,
+        options.threads,
+        ctl,
+    );
     if let Some(pwd) = &options.password {
         methods.push(aes_method(pwd));
         writer.set_encrypt_header(options.encrypt_names);
@@ -651,7 +665,13 @@ pub(super) fn update(
         let level = options.level.unwrap_or(5).min(9);
         let mut writer =
             sevenz_rust2::ArchiveWriter::create(&tmp).map_err(|e| map_error(e, false))?;
-        let mut methods = content_methods(level, options.dictionary, options.threads, ctl);
+        let mut methods = content_methods(
+            level,
+            super::Method::Auto,
+            options.dictionary,
+            options.threads,
+            ctl,
+        );
         if encrypted {
             // The archive is encrypted, so new and re-encoded blocks must be too. A password
             // given for a plain archive is used only to open it, never to encrypt new data.

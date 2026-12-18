@@ -336,7 +336,14 @@ fn zip_update(
         drop(raw_src);
         for src in &plan.adds {
             ctl.check()?;
-            zip_fmt::write_source(&mut zip, src, options.level, write_pwd, ctl)?;
+            zip_fmt::write_source(
+                &mut zip,
+                src,
+                options.level,
+                super::Method::Auto,
+                write_pwd,
+                ctl,
+            )?;
         }
         drop(zip.finish().map_err(Error::Zip)?);
         patch_dos_fields(&tmp, &dos_patches)?;

@@ -12,7 +12,8 @@ use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
 use airpack_core::format::{
-    self, Change, CreateOptions, ExtractOptions, OpenOptions, Selection, Source, UpdateOptions,
+    self, Change, CreateOptions, ExtractOptions, Method, OpenOptions, Selection, Source,
+    UpdateOptions,
 };
 use airpack_core::job::JobCtl;
 use airpack_core::limits::Limits;
@@ -4208,4 +4209,83 @@ fn two_entries_that_differ_only_by_a_trailing_slash_refuse_updates() {
     .unwrap_err();
     assert!(matches!(err, Error::DuplicateNames), "{err}");
     assert_eq!(fs::read(&archive).unwrap(), old);
+}
+
+#[test]
+fn creates_archives_with_selected_methods() {
+    let t = Tree::new();
+    let src = sources(&t.root);
+
+    let stored = t.path("stored.zip");
+    create(
+        &stored,
+        FormatId::Zip,
+        &src,
+        CreateOptions {
+            method: Method::Store,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let info = format::list(&stored, &OpenOptions::default()).unwrap();
+    assert!(
+        info.entries
+            .iter()
+            .filter(|entry| entry.kind == EntryKind::File)
+            .all(|entry| entry.method.as_deref() == Some("Stored"))
+    );
+
+    let deflated = t.path("deflated.zip");
+    create(
+        &deflated,
+        FormatId::Zip,
+        &src,
+        CreateOptions {
+            method: Method::Deflate,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let info = format::list(&deflated, &OpenOptions::default()).unwrap();
+    assert!(
+        info.entries
+            .iter()
+            .filter(|entry| entry.kind == EntryKind::File)
+            .any(|entry| entry.method.as_deref() == Some("Deflated"))
+    );
+
+    for (name, method) in [("lzma.7z", Method::Lzma), ("store.7z", Method::Store)] {
+        let archive = t.path(name);
+        create(
+            &archive,
+            FormatId::SevenZip,
+            &src,
+            CreateOptions {
+                level: Some(5),
+                method,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        format::test(
+            &archive,
+            &OpenOptions::default(),
+            Limits::default(),
+            &JobCtl::new(),
+        )
+        .unwrap();
+    }
+
+    let bad = t.path("bad.tar.gz");
+    let err = create(
+        &bad,
+        FormatId::TarGz,
+        &src,
+        CreateOptions {
+            method: Method::Lzma,
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::NotSupported(_)), "{err}");
 }

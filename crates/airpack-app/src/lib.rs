@@ -15,7 +15,9 @@ use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 
-use airpack_core::format::{Change, CreateOptions, ExtractOptions, ExtractReport, UpdateOptions};
+use airpack_core::format::{
+    Change, CreateOptions, ExtractOptions, ExtractReport, Method, UpdateOptions,
+};
 use airpack_core::model::EntryKind;
 use airpack_core::safety::Overwrite;
 use airpack_core::update::LoadedManifest;
@@ -71,6 +73,17 @@ const FORMATS: [(FormatId, &str); 11] = [
 /// The compression levels, by what they aim at.
 const LEVELS: [&str; 10] = [
     "存储", "最快", "很快", "快", "较快", "标准", "较好", "好", "很好", "最好",
+];
+/// The compression methods offered by zip.
+const ZIP_METHODS: [(Method, &str); 2] = [
+    (Method::Deflate, "Deflate"),
+    (Method::Store, "存储（不压缩）"),
+];
+/// The compression methods offered by 7z.
+const SEVENZ_METHODS: [(Method, &str); 3] = [
+    (Method::Lzma2, "LZMA2"),
+    (Method::Lzma, "LZMA"),
+    (Method::Store, "存储（不压缩）"),
 ];
 const OPEN_KEY: &str = "open archive";
 const EXTRACT_DEST_KEY: &str = "extract destination";
@@ -240,26 +253,129 @@ struct CreateState {
     sources: Vec<PathBuf>,
     format: FormatId,
     level: u8,
+    method: Method,
     password: String,
     encrypt_names: bool,
     dictionary: String,
     solid: String,
     threads: String,
+    volume: String,
 }
 
 impl Default for CreateState {
     fn default() -> Self {
+        let format = FormatId::SevenZip;
         Self {
             dest: String::new(),
             sources: Vec::new(),
-            format: FormatId::SevenZip,
+            format,
             level: 5,
+            method: default_method(format),
             password: String::new(),
             encrypt_names: false,
             dictionary: String::new(),
             solid: String::new(),
             threads: String::new(),
+            volume: String::new(),
         }
+    }
+}
+
+impl CreateState {
+    /// Creates dialog state for compressing `sources` right away.
+    fn for_sources(sources: Vec<PathBuf>) -> Self {
+        let format = FormatId::SevenZip;
+        let dest = default_archive_dest(&sources, format);
+        Self {
+            dest: dest.display().to_string(),
+            sources,
+            format,
+            method: default_method(format),
+            ..Self::default()
+        }
+    }
+}
+
+/// What the create dialog asked for when its main button was pressed.
+struct CreateRequest {
+    dest: PathBuf,
+    format: FormatId,
+    list: Vec<Source>,
+    options: CreateOptions,
+    volume: Option<u64>,
+}
+
+/// The method a format starts with when it offers a choice.
+fn default_method(format: FormatId) -> Method {
+    match format {
+        FormatId::Zip => Method::Deflate,
+        FormatId::SevenZip => Method::Lzma2,
+        _ => Method::Auto,
+    }
+}
+
+/// Replaces an archive suffix on `dest` with the one for `format`.
+fn retarget_dest(dest: &str, format: FormatId) -> String {
+    let dest = dest.trim();
+    if dest.is_empty() {
+        return String::new();
+    }
+    let mut suffixes: Vec<&str> = FORMATS.iter().map(|(fmt, _)| fmt.suffix()).collect();
+    suffixes.sort_by_key(|suffix| std::cmp::Reverse(suffix.len()));
+    for suffix in suffixes {
+        if dest.len() >= suffix.len()
+            && dest[dest.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+        {
+            return format!("{}{}", &dest[..dest.len() - suffix.len()], format.suffix());
+        }
+    }
+    format!("{dest}{}", format.suffix())
+}
+
+/// The archive path a compression panel starts with for `sources`: next to the first source,
+/// named after it (or after its folder when several are selected), without overwriting one of
+/// the sources or an existing file.
+fn default_archive_dest(sources: &[PathBuf], format: FormatId) -> PathBuf {
+    let first = sources.first();
+    let parent = first
+        .and_then(|path| path.parent())
+        .filter(|path| !path.as_os_str().is_empty());
+    let stem = match sources {
+        [one] => {
+            let is_dir = std::fs::metadata(one)
+                .map(|meta| meta.is_dir())
+                .unwrap_or(false);
+            if is_dir {
+                one.file_name()
+            } else {
+                one.file_stem().or_else(|| one.file_name())
+            }
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "archive".into())
+        }
+        _ => parent
+            .and_then(Path::file_name)
+            .map(|name| name.to_string_lossy().into_owned())
+            .or_else(|| {
+                first
+                    .and_then(|path| path.file_stem())
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
+            .unwrap_or_else(|| "archive".into()),
+    };
+    let mut index = 1u32;
+    loop {
+        let name = if index == 1 {
+            format!("{stem}{}", format.suffix())
+        } else {
+            format!("{stem} ({index}){}", format.suffix())
+        };
+        let candidate = parent.unwrap_or_else(|| Path::new("")).join(name);
+        if !candidate.exists() && !sources.iter().any(|source| source == &candidate) {
+            return candidate;
+        }
+        index += 1;
     }
 }
 
@@ -366,6 +482,9 @@ struct CellLook<'a> {
     selected: bool,
     hovered: bool,
     align_end: bool,
+    /// Whether this is the first or last column, whose background reaches the row's edge.
+    first: bool,
+    last: bool,
 }
 
 /// What the file list's cells reported in one frame. The cells are containers the pointer can
@@ -451,6 +570,9 @@ pub struct AirPack {
     /// The cell response a right-click menu was opened on, while it is open.
     menu_cell: Option<cpui::Id>,
     start: Option<PathBuf>,
+    /// Whether the compression dialog with the sources given on the command line opens on the
+    /// first frame.
+    open_compress_on_start: bool,
     job_fraction: f32,
     /// The user's preferences, kept in `settings_path` when there is one.
     settings: Settings,
@@ -546,6 +668,20 @@ impl AirPack {
         Self::build(start, settings, path, true)
     }
 
+    /// Creates the app with the compression panel open for `sources`.
+    pub fn open_compress(sources: Vec<PathBuf>) -> Self {
+        let path = Settings::default_path();
+        let settings = path.as_deref().map(Settings::load).unwrap_or_default();
+        Self::build(None, settings, path, true).with_compress_sources(sources)
+    }
+
+    /// Opens the compression panel with `sources` filled in on the first frame.
+    pub fn with_compress_sources(mut self, sources: Vec<PathBuf>) -> Self {
+        self.create = CreateState::for_sources(sources);
+        self.open_compress_on_start = true;
+        self
+    }
+
     /// Creates the app with the given settings, saved to `settings_path` when it is `Some`, and
     /// checks for updates on start when the settings allow it.
     pub fn with_settings(
@@ -610,6 +746,7 @@ impl AirPack {
             hover_row: None,
             menu_cell: None,
             start,
+            open_compress_on_start: false,
             job_fraction: 0.0,
             settings,
             settings_path,
@@ -1036,13 +1173,18 @@ impl AirPack {
             jobs::JobDone::Created {
                 path,
                 password,
+                split,
                 result,
             } => match result {
                 Ok(()) => {
-                    self.notify(format!("已创建 {}", path.display()), Tone::Success);
-                    self.clear_view();
-                    self.screen = Screen::Loading;
-                    self.reload(path, password, None, waker);
+                    if split {
+                        self.notify(format!("已创建分卷 {}", path.display()), Tone::Success);
+                    } else {
+                        self.notify(format!("已创建 {}", path.display()), Tone::Success);
+                        self.clear_view();
+                        self.screen = Screen::Loading;
+                        self.reload(path, password, None, waker);
+                    }
                 }
                 Err(Error::Cancelled) => self.notify("已取消".into(), Tone::Neutral),
                 Err(e) => self.error = Some(message(&e)),
@@ -1513,7 +1655,7 @@ impl AirPack {
     }
 
     /// Checks what the create dialog says, and returns what the job needs.
-    fn create_request(&self) -> Result<(PathBuf, Vec<Source>, CreateOptions), String> {
+    fn create_request(&self) -> Result<CreateRequest, String> {
         let dest = self.create.dest.trim();
         if dest.is_empty() {
             return Err("请先选择归档路径".into());
@@ -1560,42 +1702,58 @@ impl AirPack {
                 Err(_) => return Err("线程数必须是整数".into()),
             }
         };
+        if !self.create.method.supported_by(format) {
+            return Err("当前格式不支持所选的压缩算法".into());
+        }
+        let volume = if self.create.volume.trim().is_empty() {
+            None
+        } else {
+            match airpack_core::size::parse(&self.create.volume) {
+                Some(size) => Some(size),
+                None => return Err("分卷大小格式不正确，例如 100m".into()),
+            }
+        };
         let options = CreateOptions {
             password: None,
             encrypt_names: self.create.encrypt_names,
             level: Some(self.create.level),
+            method: self.create.method,
             dictionary,
             solid_block,
             threads,
         };
-        Ok((PathBuf::from(dest), list, options))
+        Ok(CreateRequest {
+            dest: PathBuf::from(dest),
+            format,
+            list,
+            options,
+            volume,
+        })
     }
 
-    fn start_create(
-        &mut self,
-        dest: PathBuf,
-        format: FormatId,
-        list: Vec<Source>,
-        options: CreateOptions,
-        password: Option<String>,
-        waker: Waker,
-    ) {
-        let bytes = list
+    fn start_create(&mut self, request: CreateRequest, password: Option<String>, waker: Waker) {
+        let bytes = request
+            .list
             .iter()
             .filter(|s| s.kind == EntryKind::File)
             .filter_map(|s| std::fs::metadata(&s.path).ok())
             .map(|m| m.len())
             .sum();
-        let files = list.iter().filter(|s| s.kind == EntryKind::File).count() as u64;
+        let files = request
+            .list
+            .iter()
+            .filter(|s| s.kind == EntryKind::File)
+            .count() as u64;
         let options = CreateOptions {
             password,
-            ..options
+            ..request.options
         };
         self.job = Some(jobs::spawn_create(
-            dest,
-            format,
-            list,
+            request.dest,
+            request.format,
+            request.list,
             options,
+            request.volume,
             (bytes, files),
             waker,
         ));
@@ -2295,8 +2453,7 @@ impl AirPack {
                     .resizable(),
                 TableColumn::new("修改时间")
                     .w(FILE_COLUMN_WIDTHS[4])
-                    .sortable()
-                    .resizable(),
+                    .sortable(),
             ];
             let (table, response) = ui.key(self.table_epoch, |ui| {
                 if auto_widths {
@@ -2336,13 +2493,20 @@ impl AirPack {
                             selected: selected_here,
                             hovered: hover_row == Some(i),
                             align_end: false,
+                            first: false,
+                            last: false,
+                        };
+                        let first = CellLook {
+                            first: true,
+                            ..look
                         };
                         let end = CellLook {
                             align_end: true,
                             ..look
                         };
+                        let last = CellLook { last: true, ..look };
                         row.cell(|ui| {
-                            drag_cell(ui, &look, &mut events, |ui| {
+                            drag_cell(ui, &first, &mut events, |ui| {
                                 ui.row().gap(8).w_fill().children(|ui| {
                                     let color = if child.is_dir { accent } else { muted };
                                     ui.icon(child.icon).size(16).text_color(color);
@@ -2385,7 +2549,7 @@ impl AirPack {
                             None => String::new(),
                         };
                         row.cell(|ui| {
-                            drag_cell(ui, &look, &mut events, |ui| {
+                            drag_cell(ui, &last, &mut events, |ui| {
                                 ui.text(modified);
                             });
                         });
@@ -3426,115 +3590,172 @@ impl AirPack {
         let mut answer = Answer::None;
         let mut held = None;
         ui.dialog(DIALOG_CREATE).title("新建归档").children(|ui| {
-            ui.text("归档文件").muted();
-            ui.row().gap(8).children(|ui| {
-                let dest = ui.text_input(&mut self.create.dest).w_fill().response();
-                if first {
-                    ui.focus(&dest);
+            ui.column().w_fill().gap(10).children(|ui| {
+                ui.text("归档文件").muted();
+                ui.row().w_fill().gap(8).children(|ui| {
+                    let dest = ui.text_input(&mut self.create.dest).w_fill().response();
+                    if first {
+                        ui.focus(&dest);
+                    }
+                    held = dest.focused().then_some(dest);
+                    if dest.submitted() {
+                        answer = Answer::Ok;
+                    }
+                    if ui.button("浏览…").clicked() {
+                        ui.show_file_dialog(
+                            CREATE_DEST_KEY,
+                            FileDialog::save_file()
+                                .title("保存归档")
+                                .file_name(format!("archive{suffix}")),
+                        );
+                    }
+                });
+                ui.text("要压缩的内容").muted();
+                ui.row().gap(8).children(|ui| {
+                    if ui.button("添加文件…").icon(IconName::FilePlus).clicked() {
+                        ui.show_file_dialog(
+                            CREATE_FILES_KEY,
+                            FileDialog::open_files().title("选择文件"),
+                        );
+                    }
+                    if ui
+                        .button("添加文件夹…")
+                        .icon(IconName::FolderPlus)
+                        .clicked()
+                    {
+                        ui.show_file_dialog(
+                            CREATE_FOLDER_KEY,
+                            FileDialog::open_folder().title("选择文件夹"),
+                        );
+                    }
+                    if !self.create.sources.is_empty() && ui.button("清空").ghost().clicked() {
+                        self.create.sources.clear();
+                    }
+                });
+                for path in self.create.sources.iter().take(3) {
+                    ui.text(path.display().to_string())
+                        .muted()
+                        .mono()
+                        .truncate();
                 }
-                held = dest.focused().then_some(dest);
-                if dest.submitted() {
+                if self.create.sources.len() > 3 {
+                    ui.text(format!("…以及另外 {} 项", self.create.sources.len() - 3))
+                        .muted();
+                }
+                let old_format = self.create.format;
+                let methods = match self.create.format {
+                    FormatId::Zip => Some(ZIP_METHODS.as_slice()),
+                    FormatId::SevenZip => Some(SEVENZ_METHODS.as_slice()),
+                    _ => None,
+                };
+                if let Some(methods) = methods {
+                    ui.row().gap(12).w_fill().children(|ui| {
+                        ui.column().w_fill().gap(4).children(|ui| {
+                            ui.text("格式").muted();
+                            if ui.select(&mut self.create.format, &FORMATS).changed()
+                                && self.create.format != old_format
+                            {
+                                self.create.dest =
+                                    retarget_dest(&self.create.dest, self.create.format);
+                                self.create.method = default_method(self.create.format);
+                            }
+                        });
+                        ui.column().w_fill().gap(4).children(|ui| {
+                            ui.text("压缩算法").muted();
+                            if matches!(self.create.format, FormatId::Zip | FormatId::SevenZip) {
+                                ui.select(&mut self.create.method, methods);
+                            }
+                        });
+                    });
+                } else {
+                    ui.text("格式").muted();
+                    if ui.select(&mut self.create.format, &FORMATS).changed()
+                        && self.create.format != old_format
+                    {
+                        self.create.dest = retarget_dest(&self.create.dest, self.create.format);
+                        self.create.method = default_method(self.create.format);
+                    }
+                }
+                if caps.levels {
+                    ui.text(format!("压缩级别：{}（{}）", level, LEVELS[level]))
+                        .muted();
+                    ui.slider(&mut self.create.level, 0..=9);
+                }
+                if caps.dictionary || caps.solid || caps.threads {
+                    ui.row().gap(12).w_fill().items_start().children(|ui| {
+                        if caps.dictionary {
+                            ui.column().w_fill().gap(4).children(|ui| {
+                                ui.text("字典大小").muted();
+                                let field = ui
+                                    .text_input(&mut self.create.dictionary)
+                                    .placeholder("自动")
+                                    .w_fill()
+                                    .response();
+                                held = field.focused().then_some(field).or(held);
+                                if field.submitted() {
+                                    answer = Answer::Ok;
+                                }
+                            });
+                        }
+                        if caps.solid {
+                            ui.column().w_fill().gap(4).children(|ui| {
+                                ui.text("solid 块大小").muted();
+                                let field = ui
+                                    .text_input(&mut self.create.solid)
+                                    .placeholder("64m 或 off")
+                                    .w_fill()
+                                    .response();
+                                held = field.focused().then_some(field).or(held);
+                                if field.submitted() {
+                                    answer = Answer::Ok;
+                                }
+                            });
+                        }
+                        if caps.threads {
+                            ui.column().w_fill().gap(4).children(|ui| {
+                                ui.text("编码线程").muted();
+                                let field = ui
+                                    .text_input(&mut self.create.threads)
+                                    .placeholder("自动")
+                                    .w_fill()
+                                    .response();
+                                held = field.focused().then_some(field).or(held);
+                                if field.submitted() {
+                                    answer = Answer::Ok;
+                                }
+                            });
+                        }
+                    });
+                }
+                if caps.encryption {
+                    ui.text("密码（留空则不加密）").muted();
+                    let field = ui
+                        .text_input(&mut self.create.password)
+                        .password()
+                        .w_fill()
+                        .response();
+                    held = field.focused().then_some(field).or(held);
+                    if field.submitted() {
+                        answer = Answer::Ok;
+                    }
+                }
+                ui.checkbox(&mut self.create.encrypt_names, "加密文件名（仅 7z）")
+                    .disabled(!caps.encrypt_names);
+                ui.text("分卷大小（留空则不分卷，例如 100m）").muted();
+                let field = ui
+                    .text_input(&mut self.create.volume)
+                    .placeholder("100m")
+                    .w_fill()
+                    .response();
+                held = field.focused().then_some(field).or(held);
+                if field.submitted() {
                     answer = Answer::Ok;
                 }
-                if ui.button("浏览…").clicked() {
-                    ui.show_file_dialog(
-                        CREATE_DEST_KEY,
-                        FileDialog::save_file()
-                            .title("保存归档")
-                            .file_name(format!("archive{suffix}")),
-                    );
+                if let Some(error) = &self.create_error {
+                    ui.alert(error).danger();
                 }
             });
-            ui.text("要压缩的内容").muted();
-            ui.row().gap(8).children(|ui| {
-                if ui.button("添加文件…").icon(IconName::FilePlus).clicked() {
-                    ui.show_file_dialog(
-                        CREATE_FILES_KEY,
-                        FileDialog::open_files().title("选择文件"),
-                    );
-                }
-                if ui
-                    .button("添加文件夹…")
-                    .icon(IconName::FolderPlus)
-                    .clicked()
-                {
-                    ui.show_file_dialog(
-                        CREATE_FOLDER_KEY,
-                        FileDialog::open_folder().title("选择文件夹"),
-                    );
-                }
-                if !self.create.sources.is_empty() && ui.button("清空").ghost().clicked() {
-                    self.create.sources.clear();
-                }
-            });
-            for path in self.create.sources.iter().take(5) {
-                ui.text(path.display().to_string())
-                    .muted()
-                    .mono()
-                    .truncate();
-            }
-            if self.create.sources.len() > 5 {
-                ui.text(format!("…以及另外 {} 项", self.create.sources.len() - 5))
-                    .muted();
-            }
-            ui.text("格式").muted();
-            ui.select(&mut self.create.format, &FORMATS);
-            if caps.levels {
-                ui.text(format!("压缩级别：{}（{}）", level, LEVELS[level]))
-                    .muted();
-                ui.slider(&mut self.create.level, 0..=9);
-            }
-            if caps.dictionary {
-                ui.text("字典大小（留空为自动）").muted();
-                let field = ui
-                    .text_input(&mut self.create.dictionary)
-                    .placeholder("32m")
-                    .response();
-                held = field.focused().then_some(field).or(held);
-                if field.submitted() {
-                    answer = Answer::Ok;
-                }
-            }
-            if caps.solid {
-                ui.text("solid 块大小（留空为 64m，off 为每个文件单独一块）")
-                    .muted();
-                let field = ui
-                    .text_input(&mut self.create.solid)
-                    .placeholder("64m 或 off")
-                    .response();
-                held = field.focused().then_some(field).or(held);
-                if field.submitted() {
-                    answer = Answer::Ok;
-                }
-            }
-            if caps.threads {
-                ui.text("编码线程（留空为自动）").muted();
-                let field = ui
-                    .text_input(&mut self.create.threads)
-                    .placeholder("自动")
-                    .response();
-                held = field.focused().then_some(field).or(held);
-                if field.submitted() {
-                    answer = Answer::Ok;
-                }
-            }
-            if caps.encryption {
-                ui.text("密码（留空则不加密）").muted();
-                let field = ui
-                    .text_input(&mut self.create.password)
-                    .password()
-                    .response();
-                held = field.focused().then_some(field).or(held);
-                if field.submitted() {
-                    answer = Answer::Ok;
-                }
-            }
-            ui.checkbox(&mut self.create.encrypt_names, "加密文件名（仅 7z）")
-                .disabled(!caps.encrypt_names);
-            if let Some(error) = &self.create_error {
-                ui.alert(error).danger();
-            }
-            ui.row().gap(8).justify_end().children(|ui| {
+            ui.row().w_fill().gap(8).justify_end().children(|ui| {
                 if ui.button("取消").clicked() {
                     answer = Answer::Cancel;
                 }
@@ -3547,14 +3768,13 @@ impl AirPack {
         let dismissed = ui.dialog_dismissed(DIALOG_CREATE);
         match answer {
             Answer::Ok => match self.create_request() {
-                Ok((dest, list, options)) => {
-                    let format = self.create.format;
+                Ok(request) => {
                     let secret =
                         (!self.create.password.is_empty()).then(|| self.create.password.clone());
                     self.create = CreateState::default();
                     ui.close_dialog(DIALOG_CREATE);
                     let waker = ui.waker();
-                    self.start_create(dest, format, list, options, secret, waker);
+                    self.start_create(request, secret, waker);
                 }
                 Err(error) => self.create_error = Some(error),
             },
@@ -3942,6 +4162,7 @@ impl AirPack {
                 airpack_core::detect::by_suffix(&path).filter(|format| format.can_create())
             {
                 self.create.format = format;
+                self.create.method = default_method(format);
             }
         }
         for key in [
@@ -3979,7 +4200,27 @@ fn drag_cell<R>(
         ("row hover", look.row),
         if look.hovered { 1.0 } else { 0.0 },
     );
-    let mut cell = ui.row().w_fill().h(ROW_HEIGHT);
+    // Stretch the hover background into the gaps around the cell, reaching the row's edge on
+    // the outer columns, so a hovered row is one continuous band. The padding restores the
+    // content box to the cell's own width.
+    let left = if look.first {
+        TABLE_COLUMN_GAP
+    } else {
+        TABLE_COLUMN_GAP / 2.0
+    };
+    let right = if look.last {
+        TABLE_COLUMN_GAP
+    } else {
+        TABLE_COLUMN_GAP / 2.0
+    };
+    let mut cell = ui
+        .row()
+        .w_fill()
+        .h(ROW_HEIGHT)
+        .ml(-left)
+        .mr(-right)
+        .pl(left)
+        .pr(right);
     if look.align_end {
         cell = cell.justify_end();
     }
@@ -4201,6 +4442,10 @@ impl App for AirPack {
             ui.set_locale(Locale::zh_cn());
             ui.set_appearance(self.settings.appearance.appearance());
         }
+        if std::mem::take(&mut self.open_compress_on_start) {
+            self.dialog_focus = true;
+            ui.open_dialog(DIALOG_CREATE);
+        }
         if self.auto_update_check {
             self.auto_update_check = false;
             if self.settings.auto_update {
@@ -4374,6 +4619,19 @@ pub fn window_options() -> Options {
 /// Runs the application, opening `start` if the command line gave one.
 pub fn run(start: Option<PathBuf>) -> Result<(), cpui::Error> {
     cpui::run(window_options(), AirPack::open(start))
+}
+
+/// Runs the application from its command line arguments: either `--compress <paths...>` to open
+/// the compression panel, or an archive path to open.
+pub fn run_with_args(args: Vec<PathBuf>) -> Result<(), cpui::Error> {
+    let mut args = args.into_iter();
+    let first = args.next();
+    let app = if first.as_deref() == Some(Path::new("--compress")) {
+        AirPack::open_compress(args.collect())
+    } else {
+        AirPack::open(first)
+    };
+    cpui::run(window_options(), app)
 }
 
 /// Whether Command (Control outside macOS) and `key` were pressed, and nothing has taken it.
@@ -4590,6 +4848,43 @@ mod tests {
         let options = window_options();
         assert!(!options.themes.0.is_dark());
         assert!(options.themes.1.is_dark());
+    }
+
+    #[test]
+    fn changing_archive_format_retargets_the_destination() {
+        assert_eq!(
+            retarget_dest("/tmp/report.7z", FormatId::TarGz),
+            "/tmp/report.tar.gz"
+        );
+        assert_eq!(
+            retarget_dest("/tmp/report.tar.gz", FormatId::Zip),
+            "/tmp/report.zip"
+        );
+        assert_eq!(
+            retarget_dest("/tmp/no-suffix", FormatId::Zip),
+            "/tmp/no-suffix.zip"
+        );
+        assert_eq!(retarget_dest("", FormatId::Zip), "");
+    }
+
+    #[test]
+    fn the_create_dialog_accepts_split_volumes_and_methods() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("a.txt");
+        std::fs::write(&file, b"hello").unwrap();
+        let mut app = AirPack::new(None);
+        app.create = CreateState::for_sources(vec![file]);
+        assert_eq!(
+            app.create.dest,
+            tmp.path().join("a.7z").display().to_string()
+        );
+        app.create.method = Method::Lzma;
+        app.create.volume = "10k".into();
+        let request = app.create_request().unwrap();
+        assert_eq!(request.options.method, Method::Lzma);
+        assert_eq!(request.volume, Some(10 * 1024));
+        app.create.volume = "bad".into();
+        assert!(app.create_request().is_err());
     }
 
     #[test]
