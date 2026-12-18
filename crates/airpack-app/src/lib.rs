@@ -273,12 +273,6 @@ enum Action {
     SelectAll,
     /// Copy the names of the selected entries.
     CopyNames,
-    /// Show or hide the folder tree.
-    ToggleTree,
-    /// Show or hide the details pane.
-    TogglePane,
-    /// Switch between the light and the dark appearance.
-    ToggleDark,
     /// Open the settings page.
     Settings,
 }
@@ -1865,25 +1859,6 @@ impl AirPack {
             Action::OpenEntry => self.open_selected(waker),
             Action::SelectAll => self.select_all(),
             Action::CopyNames => self.copy_names(ui),
-            Action::ToggleTree => {
-                self.settings.show_tree = !self.settings.show_tree;
-                self.save_settings();
-            }
-            Action::TogglePane => {
-                self.settings.show_pane = !self.settings.show_pane;
-                self.save_settings();
-            }
-            Action::ToggleDark => {
-                let dark = ui.theme().is_dark();
-                let next = if dark {
-                    ThemeChoice::Light
-                } else {
-                    ThemeChoice::Dark
-                };
-                self.settings.appearance = next;
-                ui.set_appearance(next.appearance());
-                self.save_settings();
-            }
             Action::Settings => ui.open_dialog(DIALOG_SETTINGS),
         }
         // A button or a menu of the toolbar used with the pointer hands the keyboard back to
@@ -1949,11 +1924,6 @@ impl AirPack {
             .as_ref()
             .map(Browser::folder_name)
             .unwrap_or_default();
-        let (show_tree, show_pane, dark) = (
-            self.settings.show_tree,
-            self.settings.show_pane,
-            ui.theme().is_dark(),
-        );
         self.popup_open = false;
         ui.row().w_fill().px(12).py(8).gap(4).children(|ui| {
             if ui
@@ -2061,54 +2031,6 @@ impl AirPack {
                 self.apply(Action::Rename, ui);
             }
             ui.spacer();
-            let more = ui
-                .button("更多")
-                .icon(IconName::More)
-                .ghost()
-                .icon_only()
-                .tooltip("更多")
-                .response();
-            let chosen = ui.dropdown_menu(&more).align(Align::End).children(|ui| {
-                if ui
-                    .menu_item(if show_tree {
-                        "隐藏文件夹树"
-                    } else {
-                        "显示文件夹树"
-                    })
-                    .icon(IconName::Sidebar)
-                    .clicked()
-                {
-                    return Some(Action::ToggleTree);
-                }
-                if ui
-                    .menu_item(if show_pane {
-                        "隐藏详细信息"
-                    } else {
-                        "显示详细信息"
-                    })
-                    .icon(IconName::PanelRight)
-                    .clicked()
-                {
-                    return Some(Action::TogglePane);
-                }
-                ui.menu_separator();
-                if ui
-                    .menu_item(if dark {
-                        "切换到浅色外观"
-                    } else {
-                        "切换到深色外观"
-                    })
-                    .icon(if dark { IconName::Sun } else { IconName::Moon })
-                    .clicked()
-                {
-                    return Some(Action::ToggleDark);
-                }
-                None
-            });
-            self.popup_open |= chosen.is_some();
-            if let Some(Some(action)) = chosen {
-                self.apply(action, ui);
-            }
             if ui
                 .button("设置")
                 .icon(IconName::Gear)

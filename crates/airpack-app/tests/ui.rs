@@ -268,13 +268,15 @@ fn dark_snapshot() {
     };
     h.ctx
         .set_themes(still(options.themes.0), still(options.themes.1));
-    h.click(Role::Button, "更多");
+    h.click(Role::Button, "设置");
     h.frame();
-    h.click(Role::MenuItem, "切换到深色外观");
+    h.click(Role::RadioButton, "深色");
+    h.frame();
+    h.click(Role::Button, "完成");
     h.frame();
     assert!(h.ctx.theme().is_dark());
-    // The menu closes and the list keeps its place.
-    assert!(menu(&h).is_empty());
+    // The dialog closes and the list keeps its place.
+    assert!(h.find(Role::Dialog, "设置").is_none());
     assert_eq!(h.app.row_names(), ["files"]);
     snapshot(&h, "browser-dark");
 }
@@ -1207,17 +1209,16 @@ fn clearing_the_filter_with_escape_leaves_the_keyboard_on_the_list() {
 }
 
 #[test]
-fn a_toolbar_menu_used_with_the_pointer_hands_the_keyboard_to_the_list() {
+fn a_toolbar_dialog_used_with_the_pointer_hands_the_keyboard_to_the_list() {
     let (_tmp, archive) = fixture();
     let mut h = opened(&archive, (1100.0, 720.0), theme::light());
     h.app.enter_dir("files");
     h.frame();
     h.click_at(row(&h, "data.bin"));
-    h.click(Role::Button, "更多");
+    h.click(Role::Button, "设置");
     h.frame();
-    h.click(Role::MenuItem, "隐藏文件夹树");
+    h.click(Role::Button, "完成");
     h.frame();
-    assert!(menu(&h).is_empty());
     // The keys go to the list at once: F2 renames the selected row.
     h.key(Key::F2);
     assert!(h.find(Role::Dialog, "重命名").is_some());
