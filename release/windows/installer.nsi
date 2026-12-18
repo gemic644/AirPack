@@ -40,50 +40,32 @@ Var RebootNeeded
   System::Call 'RSTRTMGR::RmRegisterResources(i$RmSession,i1,*ws,i0,p0,i0,p0)i.r0' "${PATH}"
 !macroend
 
-; Replaces a program executable. A running AirPack holds its own files open, so a locked file is
-; staged as .new and swapped in on reboot instead of stopping the installation with an error.
+; Replaces a program file. The existing copy is moved aside first, so a file held open by a
+; running AirPack or Explorer (airpack_shell.dll) is never overwritten in place: NSIS prompts
+; when File cannot write a locked file even with /nonfatal. If the rename succeeds, the new file
+; takes its place and the old one is deleted at the next restart. If the rename fails, the new
+; copy is staged as .new and swapped in at the next restart.
 !macro InstallProgramFile NAME ID
-  ClearErrors
-  File /nonfatal "${SOURCE}${NAME}"
-  IfErrors install_file_locked_${ID}
-  Goto install_file_done_${ID}
+  ${If} ${FileExists} "$INSTDIR\${NAME}"
+    GetTempFileName $R0 "$INSTDIR"
+    Delete "$R0"
+    ClearErrors
+    Rename "$INSTDIR\${NAME}" "$R0"
+    IfErrors install_file_locked_${ID}
+    File "${SOURCE}${NAME}"
+    Delete /REBOOTOK "$R0"
+    Goto install_file_done_${ID}
   install_file_locked_${ID}:
     ClearErrors
     File /nonfatal /oname=${NAME}.new "${SOURCE}${NAME}"
     IfErrors install_file_done_${ID}
     Rename /REBOOTOK "$INSTDIR\${NAME}.new" "$INSTDIR\${NAME}"
     StrCpy $RebootNeeded "1"
+    Goto install_file_done_${ID}
+  ${Else}
+    File "${SOURCE}${NAME}"
+  ${EndIf}
   install_file_done_${ID}:
-!macroend
-
-; Replaces airpack_shell.dll without restarting Explorer (which would make the taskbar flash).
-; Explorer keeps the old DLL mapped when it is loaded, so rename the old copy in place, install
-; the new one under the original name, and remove the renamed copy at the next restart.
-!macro InstallShellDll
-  ClearErrors
-  File /nonfatal "${SOURCE}airpack_shell.dll"
-  IfErrors install_shell_locked
-  Goto install_shell_done
-  install_shell_locked:
-    GetTempFileName $R0 "$INSTDIR"
-    Delete "$R0"
-    ClearErrors
-    Rename "$INSTDIR\airpack_shell.dll" "$R0"
-    IfErrors install_shell_defer
-    ClearErrors
-    File /nonfatal "${SOURCE}airpack_shell.dll"
-    IfErrors install_shell_restore
-    Delete /REBOOTOK "$R0"
-    Goto install_shell_done
-  install_shell_restore:
-    Rename "$R0" "$INSTDIR\airpack_shell.dll"
-  install_shell_defer:
-    ClearErrors
-    File /nonfatal /oname=airpack_shell.dll.new "${SOURCE}airpack_shell.dll"
-    IfErrors install_shell_done
-    Rename /REBOOTOK "$INSTDIR\airpack_shell.dll.new" "$INSTDIR\airpack_shell.dll"
-    StrCpy $RebootNeeded "1"
-  install_shell_done:
 !macroend
 
 !define MUI_ABORTWARNING
@@ -121,7 +103,7 @@ Section "AirPack" SEC_MAIN
   ${EndIf}
   !insertmacro InstallProgramFile "airpack.exe" cli
   !insertmacro InstallProgramFile "airpack-app.exe" gui
-  !insertmacro InstallShellDll
+  !insertmacro InstallProgramFile "airpack_shell.dll" shell
   File "${SOURCE}airpack.ico"
   File "${SOURCE}LICENSE-MIT"
   File "${SOURCE}LICENSE-APACHE"
