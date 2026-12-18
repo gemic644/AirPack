@@ -40,9 +40,8 @@ Var RebootNeeded
   System::Call 'RSTRTMGR::RmRegisterResources(i$RmSession,i1,*ws,i0,p0,i0,p0)i.r0' "${PATH}"
 !macroend
 
-; Replaces a program file. Explorer keeps airpack_shell.dll loaded while its context menu is in
-; use, and a running AirPack holds its own executables, so a locked file is staged as .new and
-; swapped in on reboot instead of stopping the installation with an error.
+; Replaces a program executable. A running AirPack holds its own files open, so a locked file is
+; staged as .new and swapped in on reboot instead of stopping the installation with an error.
 !macro InstallProgramFile NAME ID
   ClearErrors
   File /nonfatal "${SOURCE}${NAME}"
@@ -55,6 +54,36 @@ Var RebootNeeded
     Rename /REBOOTOK "$INSTDIR\${NAME}.new" "$INSTDIR\${NAME}"
     StrCpy $RebootNeeded "1"
   install_file_done_${ID}:
+!macroend
+
+; Replaces airpack_shell.dll without restarting Explorer (which would make the taskbar flash).
+; Explorer keeps the old DLL mapped when it is loaded, so rename the old copy in place, install
+; the new one under the original name, and remove the renamed copy at the next restart.
+!macro InstallShellDll
+  ClearErrors
+  File /nonfatal "${SOURCE}airpack_shell.dll"
+  IfErrors install_shell_locked
+  Goto install_shell_done
+  install_shell_locked:
+    GetTempFileName $R0 "$INSTDIR"
+    Delete "$R0"
+    ClearErrors
+    Rename "$INSTDIR\airpack_shell.dll" "$R0"
+    IfErrors install_shell_defer
+    ClearErrors
+    File /nonfatal "${SOURCE}airpack_shell.dll"
+    IfErrors install_shell_restore
+    Delete /REBOOTOK "$R0"
+    Goto install_shell_done
+  install_shell_restore:
+    Rename "$R0" "$INSTDIR\airpack_shell.dll"
+  install_shell_defer:
+    ClearErrors
+    File /nonfatal /oname=airpack_shell.dll.new "${SOURCE}airpack_shell.dll"
+    IfErrors install_shell_done
+    Rename /REBOOTOK "$INSTDIR\airpack_shell.dll.new" "$INSTDIR\airpack_shell.dll"
+    StrCpy $RebootNeeded "1"
+  install_shell_done:
 !macroend
 
 !define MUI_ABORTWARNING
@@ -77,9 +106,9 @@ Section "AirPack" SEC_MAIN
   SetOutPath "$INSTDIR"
   StrCpy $RebootNeeded "0"
   StrCpy $RmSession ""
-  ; Ask the processes using the installed files (Explorer for the shell extension, AirPack
-  ; itself if it is open) to close before replacing them; Restart Manager starts them again
-  ; once the new files are in place.
+  ; Ask AirPack itself (if it is open) to close before replacing its executables; Restart
+  ; Manager starts it again once the new files are in place. Explorer is deliberately not
+  ; closed for airpack_shell.dll, since restarting it makes the taskbar flash.
   !insertmacro RestartManagerStart
   ${If} $RmSession != ""
     ${If} ${FileExists} "$INSTDIR\airpack.exe"
@@ -88,14 +117,11 @@ Section "AirPack" SEC_MAIN
     ${If} ${FileExists} "$INSTDIR\airpack-app.exe"
       !insertmacro RestartManagerRegisterFile "$INSTDIR\airpack-app.exe"
     ${EndIf}
-    ${If} ${FileExists} "$INSTDIR\airpack_shell.dll"
-      !insertmacro RestartManagerRegisterFile "$INSTDIR\airpack_shell.dll"
-    ${EndIf}
     System::Call 'RSTRTMGR::RmShutdown(i$RmSession, i1, p0)'
   ${EndIf}
   !insertmacro InstallProgramFile "airpack.exe" cli
   !insertmacro InstallProgramFile "airpack-app.exe" gui
-  !insertmacro InstallProgramFile "airpack_shell.dll" shell
+  !insertmacro InstallShellDll
   File "${SOURCE}airpack.ico"
   File "${SOURCE}LICENSE-MIT"
   File "${SOURCE}LICENSE-APACHE"
@@ -124,6 +150,10 @@ Section "AirPack" SEC_MAIN
   ${If} $RebootNeeded == "1"
     IfSilent +2
       SetRebootFlag true
+  ${Else}
+    ; Deleting the renamed old DLL with /REBOOTOK may have raised the reboot flag; the new DLL
+    ; is already in place, so this restart does not need to be prompted.
+    SetRebootFlag false
   ${EndIf}
 SectionEnd
 
