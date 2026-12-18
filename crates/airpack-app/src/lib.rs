@@ -135,6 +135,23 @@ const NOTICE_SECONDS: Duration = Duration::from_secs(8);
 const DRAG_NOTICE_AFTER: Duration = Duration::from_millis(250);
 /// The shortest path bar's filter box.
 const FILTER_WIDTH: f32 = 220.0;
+/// The declared widths of the file list's columns, with the name column resized to fill the
+/// table until the user drags a column edge.
+const FILE_COLUMN_WIDTHS: [f32; 5] = [220.0, 76.0, 76.0, 92.0, 124.0];
+/// The gap cpui's table leaves around and between its columns.
+const TABLE_COLUMN_GAP: f32 = 12.0;
+/// The table frame's inner padding on the left and right together.
+const TABLE_FRAME_WIDTH: f32 = 2.0;
+/// The narrowest width a column can be dragged to.
+const COLUMN_MIN_WIDTH: f32 = 40.0;
+
+/// The width the name column takes to fill a table `available` pixels wide, before the user
+/// drags any column edge.
+fn auto_name_width(available: f32) -> f32 {
+    let fixed: f32 = FILE_COLUMN_WIDTHS[1..].iter().sum();
+    let gaps = TABLE_COLUMN_GAP * (FILE_COLUMN_WIDTHS.len() + 1) as f32;
+    (available - TABLE_FRAME_WIDTH - gaps - fixed).max(COLUMN_MIN_WIDTH)
+}
 
 /// What the main area shows when no archive is open.
 enum Screen {
@@ -2157,6 +2174,7 @@ impl AirPack {
     }
 
     fn table_ui(&mut self, ui: &mut Ui<'_>, out: &mut TableOut) {
+        let have_table = self.table_response.is_some();
         let Some(browser) = &mut self.browser else {
             return;
         };
@@ -2199,6 +2217,8 @@ impl AirPack {
             .collect();
         let mut sort = browser.sort;
         let mut widths = std::mem::take(&mut self.column_widths);
+        let auto_widths = widths.is_empty();
+        let mut auto_before = None;
         let theme = ui.theme();
         let (muted, accent) = (theme.muted_foreground, theme.accent);
 
@@ -2246,21 +2266,39 @@ impl AirPack {
             (response, None, None, false)
         } else {
             let columns = [
-                TableColumn::new("名称").w_fill().sortable().resizable(),
+                TableColumn::new("名称")
+                    .w(FILE_COLUMN_WIDTHS[0])
+                    .sortable()
+                    .resizable(),
                 TableColumn::new("大小")
-                    .w(76)
+                    .w(FILE_COLUMN_WIDTHS[1])
                     .align(Align::End)
                     .sortable()
                     .resizable(),
                 TableColumn::new("压缩后")
-                    .w(76)
+                    .w(FILE_COLUMN_WIDTHS[2])
                     .align(Align::End)
                     .sortable()
                     .resizable(),
-                TableColumn::new("类型").w(92).sortable().resizable(),
-                TableColumn::new("修改时间").w(124).sortable().resizable(),
+                TableColumn::new("类型")
+                    .w(FILE_COLUMN_WIDTHS[3])
+                    .sortable()
+                    .resizable(),
+                TableColumn::new("修改时间")
+                    .w(FILE_COLUMN_WIDTHS[4])
+                    .sortable()
+                    .resizable(),
             ];
             let (table, response) = ui.key(self.table_epoch, |ui| {
+                if auto_widths {
+                    let name = if have_table {
+                        auto_name_width(ui.available_width())
+                    } else {
+                        FILE_COLUMN_WIDTHS[0]
+                    };
+                    widths = vec![name, -1.0, -1.0, -1.0, -1.0];
+                    auto_before = Some(widths.clone());
+                }
                 let table = ui
                     .table(&columns, rows.len())
                     .row_height(ROW_HEIGHT)
@@ -2316,8 +2354,10 @@ impl AirPack {
                                 ui.text(size);
                             });
                         });
-                        let packed = if child.is_dir || child.packed == 0 {
+                        let packed = if child.is_dir {
                             String::new()
+                        } else if child.packed == 0 {
+                            "—".to_string()
                         } else {
                             size_text(child.packed)
                         };
@@ -2415,7 +2455,14 @@ impl AirPack {
                 table.sort_changed(),
             )
         };
-        self.column_widths = widths;
+        if auto_widths && auto_before.as_ref() == Some(&widths) {
+            // The user has not dragged a column edge yet; keep the name column filling the table.
+            self.column_widths.clear();
+        } else if widths.iter().all(|&width| width < 0.0) {
+            self.column_widths.clear();
+        } else {
+            self.column_widths = widths;
+        }
         self.table_response = Some(response);
         self.table_focused = response.focused();
 
