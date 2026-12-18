@@ -20,10 +20,11 @@ pub mod size;
 pub mod sources;
 pub mod time;
 pub mod update;
+pub mod volumes;
 
 pub use error::{Error, Result};
 pub use format::{
-    Change, CreateOptions, ExtractOptions, ExtractReport, Selection, Source, TestReport,
+    Change, CreateOptions, ExtractOptions, ExtractReport, Method, Selection, Source, TestReport,
     UpdateOptions, UpdateReport,
 };
 pub use job::JobCtl;

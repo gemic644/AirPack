@@ -3,10 +3,9 @@
 //! The DLL implements `IExplorerCommand`: one parent command per shell item type exposes the
 //! AirPack submenu through `EnumSubCommands`, and one child command handles each action.
 //! `airpack integrate` registers the parent classes under the current user's
-//! `Software\Classes` as `ExplorerCommandHandler` verbs on archive file types and
-//! directories. These appear under Windows 11's "Show more options" menu, need no package
-//! identity, MSIX or certificate, and can compute labels from the selected file (for example
-//! `解压到 "archive\"`).
+//! `Software\Classes` as `ExplorerCommandHandler` verbs on every file (`*`) and on directories.
+//! These appear under Windows 11's "Show more options" menu, need no package identity, MSIX or
+//! certificate, and can compute labels from the selected file (for example `解压到 "archive\"`).
 //!
 //! Nothing here runs on other platforms.
 
@@ -33,13 +32,15 @@ pub enum CommandKind {
     Add7z,
     /// Add the selected folder to a `.zip` archive.
     AddZip,
+    /// Open AirPack's compression panel with the selected files or folders.
+    Compress,
 }
 
-/// Whether a command applies to archive files or directories.
+/// Where a submenu is registered in the Explorer registry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
-    /// Registered on the archive extensions in [`ARCHIVE_EXTENSIONS`].
-    Archive,
+    /// Registered on all files (`*`).
+    File,
     /// Registered on `Directory` (folders).
     Directory,
 }
@@ -63,7 +64,7 @@ pub struct MenuSpec {
 /// Every submenu the shell DLL implements.
 pub const MENUS: &[MenuSpec] = &[
     MenuSpec {
-        scope: Scope::Archive,
+        scope: Scope::File,
         verb: "AirPack",
         guid: 0x23273a81_8ecf_4365_9ff1_879d62a8ceb0,
         title: MENU_TITLE,
@@ -94,8 +95,6 @@ pub struct CommandSpec {
     pub guid: u128,
     /// Menu title used as a fallback and in the registry; the DLL may compute a dynamic title.
     pub title: &'static str,
-    /// Which shell items the command is registered on.
-    pub scope: Scope,
 }
 
 /// Every command the shell DLL implements.
@@ -104,37 +103,36 @@ pub const COMMANDS: &[CommandSpec] = &[
         kind: CommandKind::Open,
         guid: 0xd98085ce_41d0_4321_a8a4_448b759dc2a6,
         title: "用 AirPack 打开",
-        scope: Scope::Archive,
     },
     CommandSpec {
         kind: CommandKind::ExtractTo,
         guid: 0xa2ff4b70_63ba_4cf7_81f6_ffe54892c88e,
         title: "解压到...",
-        scope: Scope::Archive,
     },
     CommandSpec {
         kind: CommandKind::ExtractHere,
         guid: 0x6150667a_9b39_4784_b74b_c70041a49430,
         title: "解压到当前文件夹",
-        scope: Scope::Archive,
     },
     CommandSpec {
         kind: CommandKind::ExtractToNamed,
         guid: 0x966aed94_6685_4b3c_a571_bb4af4eca184,
         title: "解压到同名文件夹",
-        scope: Scope::Archive,
     },
     CommandSpec {
         kind: CommandKind::Add7z,
         guid: 0x8438c444_7dc1_46d7_a698_e2aad9a536fe,
         title: "添加到 7z 归档",
-        scope: Scope::Directory,
     },
     CommandSpec {
         kind: CommandKind::AddZip,
         guid: 0x5e96449d_981d_4246_ae56_395eecc4135e,
         title: "添加到 zip 归档",
-        scope: Scope::Directory,
+    },
+    CommandSpec {
+        kind: CommandKind::Compress,
+        guid: 0x9c1f5e2a_7b3d_4a6e_8f10_2d4c6b8e0a13,
+        title: "添加到压缩文件…",
     },
 ];
 
@@ -296,18 +294,55 @@ pub mod win {
             CommandKind::ExtractTo | CommandKind::ExtractToNamed => {
                 archives == 1 && paths.len() == 1
             }
-            CommandKind::Add7z | CommandKind::AddZip => {
-                matches!(paths, [dir] if dir.is_dir())
-            }
+            CommandKind::Add7z | CommandKind::AddZip | CommandKind::Compress => !paths.is_empty(),
         }
     }
 
-    fn menu_enabled(scope: Scope, array: Ref<IShellItemArray>) -> bool {
+    fn menu_enabled(array: Ref<IShellItemArray>) -> bool {
         let paths = paths_of(array);
-        COMMANDS
-            .iter()
-            .filter(|spec| spec.scope == scope)
-            .any(|spec| enabled(spec.kind, &paths))
+        COMMANDS.iter().any(|spec| enabled(spec.kind, &paths))
+    }
+
+    /// Where a quick "add to archive" goes: next to the selected item, named after it, or
+    /// after the shared folder for several items. A name that is one of the selected files is
+    /// skipped so an archive is never asked to add itself.
+    fn archive_destination(paths: &[PathBuf], suffix: &str) -> Option<PathBuf> {
+        let first = paths.first()?;
+        let parent = first.parent().filter(|path| !path.as_os_str().is_empty());
+        let stem = if paths.len() == 1 {
+            let is_dir = std::fs::metadata(first)
+                .map(|meta| meta.is_dir())
+                .unwrap_or(false);
+            if is_dir {
+                first.file_name()?.to_os_string()
+            } else {
+                first
+                    .file_stem()
+                    .or_else(|| first.file_name())
+                    .map(|name| name.to_os_string())?
+            }
+        } else {
+            parent
+                .and_then(Path::file_name)
+                .map(|name| name.to_os_string())
+                .or_else(|| first.file_stem().map(|name| name.to_os_string()))
+                .unwrap_or_else(|| std::ffi::OsString::from("archive"))
+        };
+        let mut index = 1u32;
+        loop {
+            let mut name = stem.clone();
+            if index > 1 {
+                name.push(format!(" ({index})"));
+            }
+            name.push(suffix);
+            let candidate = parent
+                .map(|parent| parent.join(&name))
+                .unwrap_or_else(|| PathBuf::from(&name));
+            if !paths.iter().any(|path| path == &candidate) {
+                return Some(candidate);
+            }
+            index += 1;
+        }
     }
 
     fn spawn_cli(cli: &Path, args: &[&std::ffi::OsStr]) {
@@ -366,21 +401,20 @@ pub mod win {
                 } else {
                     ".zip"
                 };
-                if let [dir] = paths.as_slice()
-                    && dir.is_dir()
-                {
-                    let mut archive = dir.as_os_str().to_owned();
-                    archive.push(suffix);
-                    let archive = PathBuf::from(archive);
-                    spawn_cli(
-                        &cli,
-                        &[
-                            std::ffi::OsStr::new("a"),
-                            archive.as_os_str(),
-                            dir.as_os_str(),
-                        ],
-                    );
+                if let Some(archive) = archive_destination(&paths, suffix) {
+                    let mut args: Vec<std::ffi::OsString> =
+                        vec![std::ffi::OsString::from("a"), archive.into_os_string()];
+                    args.extend(paths.iter().map(|path| path.as_os_str().to_os_string()));
+                    let args: Vec<&std::ffi::OsStr> =
+                        args.iter().map(std::ffi::OsString::as_os_str).collect();
+                    spawn_cli(&cli, &args);
                 }
+            }
+            CommandKind::Compress => {
+                let _ = std::process::Command::new(&gui)
+                    .arg("--compress")
+                    .args(&paths)
+                    .spawn();
             }
         }
     }
@@ -435,7 +469,7 @@ pub mod win {
         }
         fn GetState(&self, items: Ref<IShellItemArray>, _slow: BOOL) -> windows::core::Result<u32> {
             let enabled = match self.role {
-                Role::Menu(scope) => menu_enabled(scope, items),
+                Role::Menu(_) => menu_enabled(items),
                 Role::Item(kind) => enabled(kind, &paths_of(items)),
             };
             Ok(if enabled {
@@ -462,12 +496,8 @@ pub mod win {
         }
         fn EnumSubCommands(&self) -> windows::core::Result<IEnumExplorerCommand> {
             match self.role {
-                Role::Menu(scope) => {
-                    let kinds = COMMANDS
-                        .iter()
-                        .filter(|spec| spec.scope == scope)
-                        .map(|spec| spec.kind)
-                        .collect();
+                Role::Menu(_) => {
+                    let kinds = COMMANDS.iter().map(|spec| spec.kind).collect();
                     Ok(SubCommands {
                         kinds,
                         index: Mutex::new(0),
@@ -655,15 +685,15 @@ pub mod win {
         }
 
         #[test]
-        fn archive_menu_lists_subcommands() {
+        fn file_menu_lists_every_command() {
             let command: IExplorerCommand = Command {
-                role: Role::Menu(Scope::Archive),
+                role: Role::Menu(Scope::File),
             }
             .into();
             assert_eq!(title(&command), crate::MENU_TITLE);
             assert_eq!(
                 unsafe { command.GetCanonicalName() }.unwrap(),
-                GUID::from_u128(menu(Scope::Archive).guid)
+                GUID::from_u128(menu(Scope::File).guid)
             );
             let items = children(&command);
             let titles: Vec<String> = items.iter().map(title).collect();
@@ -674,6 +704,9 @@ pub mod win {
                     "解压到...",
                     "解压到当前文件夹",
                     "解压到同名文件夹",
+                    "添加到 7z 归档",
+                    "添加到 zip 归档",
+                    "添加到压缩文件…",
                 ]
             );
             let names: Vec<GUID> = items
@@ -687,6 +720,9 @@ pub mod win {
                     GUID::from_u128(spec(CommandKind::ExtractTo).guid),
                     GUID::from_u128(spec(CommandKind::ExtractHere).guid),
                     GUID::from_u128(spec(CommandKind::ExtractToNamed).guid),
+                    GUID::from_u128(spec(CommandKind::Add7z).guid),
+                    GUID::from_u128(spec(CommandKind::AddZip).guid),
+                    GUID::from_u128(spec(CommandKind::Compress).guid),
                 ]
             );
             for item in &items {
@@ -696,7 +732,7 @@ pub mod win {
         }
 
         #[test]
-        fn directory_menu_lists_add_commands() {
+        fn directory_menu_lists_the_same_commands() {
             let command: IExplorerCommand = Command {
                 role: Role::Menu(Scope::Directory),
             }
@@ -704,13 +740,32 @@ pub mod win {
             assert_eq!(title(&command), crate::MENU_TITLE);
             let items = children(&command);
             let titles: Vec<String> = items.iter().map(title).collect();
-            assert_eq!(titles, ["添加到 7z 归档", "添加到 zip 归档"]);
+            assert_eq!(titles.len(), COMMANDS.len());
+            assert!(titles.contains(&"添加到压缩文件…".to_string()));
+        }
+
+        #[test]
+        fn files_offer_archive_and_compression_commands() {
+            let exe = vec![PathBuf::from(r"C:\dir\app.exe")];
+            assert!(enabled(CommandKind::Add7z, &exe));
+            assert!(enabled(CommandKind::AddZip, &exe));
+            assert!(enabled(CommandKind::Compress, &exe));
+            assert!(!enabled(CommandKind::Open, &exe));
+            assert!(!enabled(CommandKind::ExtractTo, &exe));
+            let dest = archive_destination(&exe, ".7z").unwrap();
+            assert!(dest.ends_with("app.7z"), "{}", dest.display());
+
+            let archive = vec![PathBuf::from(r"C:\dir\a.zip")];
+            assert!(enabled(CommandKind::Open, &archive));
+            assert!(enabled(CommandKind::ExtractTo, &archive));
+            let dest = archive_destination(&archive, ".7z").unwrap();
+            assert!(dest.ends_with("a.7z"), "{}", dest.display());
         }
 
         #[test]
         fn enumerator_can_skip_copy_and_reset() {
             let command: IExplorerCommand = Command {
-                role: Role::Menu(Scope::Archive),
+                role: Role::Menu(Scope::File),
             }
             .into();
             let enumerator = unsafe { command.EnumSubCommands() }.unwrap();
@@ -787,10 +842,14 @@ mod tests {
     }
 
     #[test]
-    fn menus_cover_every_scope_with_commands() {
-        for scope in [Scope::Archive, Scope::Directory] {
-            assert!(COMMANDS.iter().any(|spec| spec.scope == scope));
+    fn menus_cover_every_scope() {
+        for scope in [Scope::File, Scope::Directory] {
             assert_eq!(menu(scope).scope, scope);
         }
+        assert!(
+            COMMANDS
+                .iter()
+                .any(|spec| spec.kind == CommandKind::Compress)
+        );
     }
 }

@@ -142,6 +142,46 @@ pub struct Source {
     pub kind: EntryKind,
 }
 
+/// A compression method a format can use when creating archives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Method {
+    /// The format's default method.
+    #[default]
+    Auto,
+    /// Store entries without compression.
+    Store,
+    /// Deflate (zip).
+    Deflate,
+    /// LZMA (7z).
+    Lzma,
+    /// LZMA2 (7z).
+    Lzma2,
+}
+
+impl Method {
+    /// The method's name for messages and display.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Store => "store",
+            Self::Deflate => "deflate",
+            Self::Lzma => "lzma",
+            Self::Lzma2 => "lzma2",
+        }
+    }
+
+    /// Whether `format` can use this method when creating an archive.
+    pub fn supported_by(self, format: FormatId) -> bool {
+        match format {
+            FormatId::Zip => matches!(self, Self::Auto | Self::Store | Self::Deflate),
+            FormatId::SevenZip => {
+                matches!(self, Self::Auto | Self::Store | Self::Lzma | Self::Lzma2)
+            }
+            _ => matches!(self, Self::Auto),
+        }
+    }
+}
+
 /// Options for creating an archive.
 #[derive(Debug, Clone, Default)]
 pub struct CreateOptions {
@@ -151,6 +191,8 @@ pub struct CreateOptions {
     pub encrypt_names: bool,
     /// Compression level, 0 (store) to 9 (ultra). `None` means the format's default.
     pub level: Option<u8>,
+    /// Compression method; [`Method::Auto`] uses the format's default.
+    pub method: Method,
     /// Dictionary size in bytes (7z LZMA2). `None` means the level's default.
     pub dictionary: Option<u32>,
     /// Solid block size in bytes (7z). `Some(0)` gives every file its own block.
@@ -350,6 +392,13 @@ fn create_at(
 ) -> Result<()> {
     for src in sources {
         crate::safety::validate_source(&src.name)?;
+    }
+    if !options.method.supported_by(format) {
+        return Err(Error::NotSupported(format!(
+            "{} does not support the {} compression method",
+            format.name(),
+            options.method.name()
+        )));
     }
     match format {
         FormatId::Zip => zip_fmt::create(dest, sources, options, ctl),

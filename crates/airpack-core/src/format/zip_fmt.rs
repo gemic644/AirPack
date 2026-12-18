@@ -357,6 +357,7 @@ fn create_inner(
             &mut zip,
             src,
             options.level,
+            options.method,
             options.password.as_deref(),
             ctl,
         )?;
@@ -405,6 +406,7 @@ pub(super) fn write_source<W: Write + Seek>(
     zip: &mut ZipWriter<W>,
     src: &Source,
     level: Option<u8>,
+    method: super::Method,
     password: Option<&str>,
     ctl: &JobCtl,
 ) -> Result<()> {
@@ -421,16 +423,17 @@ pub(super) fn write_source<W: Write + Seek>(
         zip.add_directory(name, opts).map_err(map_zip_error)?;
         return Ok(());
     }
-    let method = if level == 0 {
+    let stored = level == 0 || method == super::Method::Store;
+    let zip_method = if stored {
         CompressionMethod::Stored
     } else {
         CompressionMethod::Deflated
     };
     let opts = SimpleFileOptions::default()
-        .compression_method(method)
+        .compression_method(zip_method)
         .unix_permissions(0o644);
     let mut opts = with_source_time(opts.into_full_options(), src)?;
-    if level > 0 {
+    if !stored && level > 0 {
         opts = opts.compression_level(Some(i64::from(level)));
     }
     if let Some(pwd) = password {

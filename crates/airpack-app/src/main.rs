@@ -5,5 +5,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 fn main() -> Result<(), cpui::Error> {
-    airpack_app::run(std::env::args().nth(1).map(std::path::PathBuf::from))
+    let args = std::env::args_os()
+        .skip(1)
+        .map(std::path::PathBuf::from)
+        .collect();
+    airpack_app::run_with_args(args)
 }
