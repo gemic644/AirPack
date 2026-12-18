@@ -4,6 +4,8 @@ RequestExecutionLevel user
 ManifestDPIAware true
 SetCompressor /SOLID lzma
 !include "MUI2.nsh"
+!include "LogicLib.nsh"
+!include "Win/RestartManager.nsh"
 
 Name "AirPack"
 OutFile "${OUT_FILE}"
@@ -16,6 +18,26 @@ VIAddVersionKey /LANG=1033 "ProductName" "AirPack"
 VIAddVersionKey /LANG=1033 "FileDescription" "AirPack installer"
 VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "AirPack contributors"
+
+Var RmSession
+Var RebootNeeded
+
+; Replaces a program file. Explorer keeps airpack_shell.dll loaded while its context menu is in
+; use, and a running AirPack holds its own executables, so a locked file is staged as .new and
+; swapped in on reboot instead of stopping the installation with an error.
+!macro InstallProgramFile NAME ID
+  ClearErrors
+  File /nonfatal "${SOURCE}${NAME}"
+  IfErrors install_file_locked_${ID}
+  Goto install_file_done_${ID}
+  install_file_locked_${ID}:
+    ClearErrors
+    File /nonfatal /oname=${NAME}.new "${SOURCE}${NAME}"
+    IfErrors install_file_done_${ID}
+    Rename /REBOOTOK "$INSTDIR\${NAME}.new" "$INSTDIR\${NAME}"
+    StrCpy $RebootNeeded "1"
+  install_file_done_${ID}:
+!macroend
 
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_WELCOME
@@ -35,15 +57,37 @@ Section "AirPack" SEC_MAIN
   SectionIn RO
   SetShellVarContext current
   SetOutPath "$INSTDIR"
-  File "${SOURCE}airpack.exe"
-  File "${SOURCE}airpack-app.exe"
-  File "${SOURCE}airpack_shell.dll"
+  StrCpy $RebootNeeded "0"
+  StrCpy $RmSession ""
+  ; Ask the processes using the installed files (Explorer for the shell extension, AirPack
+  ; itself if it is open) to close before replacing them; Restart Manager starts them again
+  ; once the new files are in place.
+  !insertmacro RestartManager_StartSession $RmSession
+  ${If} $RmSession != ""
+    ${If} ${FileExists} "$INSTDIR\airpack.exe"
+      !insertmacro RestartManager_RegisterFile $RmSession "$INSTDIR\airpack.exe"
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR\airpack-app.exe"
+      !insertmacro RestartManager_RegisterFile $RmSession "$INSTDIR\airpack-app.exe"
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR\airpack_shell.dll"
+      !insertmacro RestartManager_RegisterFile $RmSession "$INSTDIR\airpack_shell.dll"
+    ${EndIf}
+    !insertmacro RestartManager_Shutdown $RmSession
+  ${EndIf}
+  !insertmacro InstallProgramFile "airpack.exe" cli
+  !insertmacro InstallProgramFile "airpack-app.exe" gui
+  !insertmacro InstallProgramFile "airpack_shell.dll" shell
   File "${SOURCE}airpack.ico"
   File "${SOURCE}LICENSE-MIT"
   File "${SOURCE}LICENSE-APACHE"
   File "${SOURCE}THIRD_PARTY_NOTICES.md"
   nsExec::ExecToLog '"$INSTDIR\airpack.exe" integrate'
   Pop $0
+  ${If} $RmSession != ""
+    !insertmacro RestartManager_Restart $RmSession
+    !insertmacro RestartManager_EndSession $RmSession
+  ${EndIf}
   StrCmp $0 "0" integrate_ok
     MessageBox MB_ICONEXCLAMATION|MB_OK "AirPack could not register its shell integration. Run airpack integrate later from $INSTDIR."
   integrate_ok:
@@ -59,6 +103,10 @@ Section "AirPack" SEC_MAIN
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AirPack" "NoRepair" 1
   Delete "$SMPROGRAMS\airpack.lnk"
   CreateShortcut "$SMPROGRAMS\AirPack.lnk" "$INSTDIR\airpack-app.exe" "" "$INSTDIR\airpack.ico"
+  ${If} $RebootNeeded == "1"
+    IfSilent +2
+      SetRebootFlag true
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"
@@ -66,9 +114,9 @@ Section "Uninstall"
   nsExec::ExecToLog '"$INSTDIR\airpack.exe" unintegrate'
   Pop $0
   Delete "$SMPROGRAMS\AirPack.lnk"
-  Delete "$INSTDIR\airpack.exe"
-  Delete "$INSTDIR\airpack-app.exe"
-  Delete "$INSTDIR\airpack_shell.dll"
+  Delete /REBOOTOK "$INSTDIR\airpack.exe"
+  Delete /REBOOTOK "$INSTDIR\airpack-app.exe"
+  Delete /REBOOTOK "$INSTDIR\airpack_shell.dll"
   Delete "$INSTDIR\airpack.ico"
   Delete "$INSTDIR\LICENSE-MIT"
   Delete "$INSTDIR\LICENSE-APACHE"
