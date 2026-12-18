@@ -48,6 +48,8 @@ cargo build --release --target x86_64-pc-windows-gnu -p airpack-cli -p airpack-a
 
 产物是 `airpack.exe` 与 `airpack-app.exe`（约 2.9 MB 与 7.1 MB）。
 
+构建时会把应用图标 `crates/airpack-app/assets/airpack.ico` 嵌入 `airpack-app.exe`，因此还需要对应工具链的资源编译器：MSVC 用 Windows SDK 的 `rc.exe`，GNU 工具链用 `windres`（随 `x86_64-w64-mingw32-gcc` 提供）。
+
 Windows 的经典资源管理器右键菜单（“显示更多选项”）需要一个 Shell 扩展 DLL：
 
 ```powershell
@@ -114,6 +116,7 @@ airpack unintegrate
 airpack-app archive.7z
 ```
 
+- Windows 上标题栏由程序自己绘制：左侧是图标和标题，右侧是最小化、最大化或还原、关闭；拖动空白处移动窗口，双击最大化或还原，右键显示系统菜单，与系统标题栏一致，对话框打开时仍可使用。其他平台使用系统标题栏。
 - 顶部工具栏：打开、解压到（旁边的箭头提供“解压到当前文件夹”“解压到 <归档名>”“解压所选”）、添加、新建、测试 ｜ 删除、改名；右上角的“更多”里显示或隐藏文件夹树与详细信息、切换深色外观。
 - 路径栏：后退、前进、上一级、归档内面包屑、筛选框；鼠标侧键与 Alt+←/→ 同样后退前进。
 - 左侧文件夹树：归档内的目录，可拖动宽度，点击即跳转。
