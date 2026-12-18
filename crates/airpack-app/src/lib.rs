@@ -18,7 +18,7 @@ use std::time::Duration;
 use airpack_core::format::{Change, CreateOptions, ExtractOptions, ExtractReport, UpdateOptions};
 use airpack_core::model::EntryKind;
 use airpack_core::safety::Overwrite;
-use airpack_core::update::Manifest;
+use airpack_core::update::LoadedManifest;
 use airpack_core::{Error, FormatId, Limits, Selection, Source, sources};
 #[cfg(windows)]
 use cpui::accesskit::Role;
@@ -186,9 +186,9 @@ enum UpdateState {
     /// The running version is the latest.
     UpToDate,
     /// A newer version is offered and waits for the user.
-    Available(Manifest),
+    Available(LoadedManifest),
     /// The update is being downloaded, verified and installed.
-    Installing(Manifest),
+    Installing(LoadedManifest),
     /// The check or installation failed.
     Failed(String),
 }
@@ -668,6 +668,12 @@ impl AirPack {
         }
     }
 
+    /// The GitHub proxy configured in the settings, if any.
+    fn update_proxy(&self) -> Option<String> {
+        let proxy = self.settings.github_proxy.trim();
+        (!proxy.is_empty()).then(|| proxy.to_string())
+    }
+
     /// Starts reading the update manifest on its own thread.
     fn start_update_check(&mut self, ui: &mut Ui<'_>, auto: bool) {
         if self.update_job.is_some() || self.update_source.is_empty() {
@@ -676,20 +682,23 @@ impl AirPack {
         self.update = UpdateState::Checking;
         self.update_job = Some(updater::spawn_check(
             self.update_source.clone(),
+            self.update_proxy(),
             auto,
             ui.waker(),
         ));
     }
 
-    /// Starts downloading, verifying and installing `manifest` on its own thread.
-    fn start_update_install(&mut self, ui: &mut Ui<'_>, manifest: Manifest) {
+    /// Starts downloading, verifying and installing `loaded` on its own thread.
+    fn start_update_install(&mut self, ui: &mut Ui<'_>, loaded: LoadedManifest) {
         if self.update_job.is_some() {
             return;
         }
-        self.update = UpdateState::Installing(manifest.clone());
+        self.update = UpdateState::Installing(loaded.clone());
         self.update_job = Some(updater::spawn_install(
-            manifest,
+            loaded.manifest,
             self.update_source.clone(),
+            self.update_proxy(),
+            loaded.via_proxy,
             ui.waker(),
         ));
     }
@@ -705,15 +714,15 @@ impl AirPack {
             Ok(UpdateDone::Checked { auto, result }) => {
                 self.update_job = None;
                 match result {
-                    Ok(manifest) => {
+                    Ok(loaded) => {
                         if airpack_core::update::is_newer(
-                            &manifest.version,
+                            &loaded.manifest.version,
                             env!("CARGO_PKG_VERSION"),
                         ) {
                             if auto && self.settings.auto_update {
-                                self.start_update_install(ui, manifest);
+                                self.start_update_install(ui, loaded);
                             } else {
-                                self.update = UpdateState::Available(manifest);
+                                self.update = UpdateState::Available(loaded);
                             }
                         } else {
                             self.update = UpdateState::UpToDate;
@@ -3777,6 +3786,18 @@ impl AirPack {
             ui.text("启动时自动检查更新，发现新版本后下载、校验并安装，完成后自动重启。")
                 .muted()
                 .text_sm();
+            ui.text("GitHub 代理").muted().text_sm();
+            if ui
+                .text_input(&mut self.settings.github_proxy)
+                .placeholder("https://gh-proxy.org/")
+                .w_fill()
+                .changed()
+            {
+                changed = true;
+            }
+            ui.text("GitHub 直连失败时自动改用该代理地址；留空则只直连。")
+                .muted()
+                .text_sm();
             let busy = matches!(
                 self.update,
                 UpdateState::Checking | UpdateState::Installing(_)
@@ -3795,17 +3816,18 @@ impl AirPack {
                     ui.text(format!("已是最新版本（{}）", env!("CARGO_PKG_VERSION")))
                         .muted();
                 }
-                UpdateState::Available(manifest) => {
+                UpdateState::Available(loaded) => {
+                    let manifest = &loaded.manifest;
                     ui.text(format!("发现新版本 {}", manifest.version))
                         .font_semibold();
                     if !manifest.notes.is_empty() {
                         ui.text(&manifest.notes).muted().text_sm();
                     }
                 }
-                UpdateState::Installing(manifest) => {
+                UpdateState::Installing(loaded) => {
                     ui.row().gap(8).children(|ui| {
                         ui.spinner();
-                        ui.text(format!("正在下载并安装 {}…", manifest.version))
+                        ui.text(format!("正在下载并安装 {}…", loaded.manifest.version))
                             .muted();
                     });
                 }
@@ -3862,9 +3884,9 @@ impl AirPack {
         if check {
             self.start_update_check(ui, false);
         }
-        if install && let UpdateState::Available(manifest) = &self.update {
-            let manifest = manifest.clone();
-            self.start_update_install(ui, manifest);
+        if install && let UpdateState::Available(loaded) = &self.update {
+            let loaded = loaded.clone();
+            self.start_update_install(ui, loaded);
         }
     }
 

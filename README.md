@@ -118,8 +118,8 @@ airpack-app archive.7z
 
 - Windows 上标题栏由程序自己绘制：左侧是图标和标题，右侧是最小化、最大化或还原、关闭；拖动空白处移动窗口，双击最大化或还原，右键显示系统菜单，与系统标题栏一致，对话框打开时仍可使用。其他平台使用系统标题栏。
 - 顶部工具栏：打开、解压到（旁边的箭头提供“解压到当前文件夹”“解压到 <归档名>”“解压所选”）、添加、新建 ｜ 删除、改名；右上角的齿轮按钮（或 Ctrl+,）打开设置页。
-- 设置页：外观（跟随系统、浅色、深色）、显示文件夹树、显示详细信息、自动更新开关，以及当前版本、检查更新和立即更新；设置保存在 `%APPDATA%\AirPack\settings.json`（Windows）或 `$XDG_CONFIG_HOME/airpack/settings.json`（Linux，默认 `~/.config/airpack/settings.json`），可用 `AIRPACK_CONFIG_DIR` 覆盖目录。
-- 自动更新：默认开启。启动时读取 GitHub Release 的最新清单（Windows 为 `manifest.json`，Linux 为 `manifest-linux.json`），发现新版本后下载更新包，校验 SHA-256 与 minisign 签名，替换程序并自动重启；可在设置页关闭自动更新或手动检查，检查或安装失败的原因显示在设置页。
+- 设置页：外观（跟随系统、浅色、深色）、显示文件夹树、显示详细信息、自动更新开关、GitHub 代理（默认 `https://gh-proxy.org/`，留空则不使用代理），以及当前版本、检查更新和立即更新；设置保存在 `%APPDATA%\AirPack\settings.json`（Windows）或 `$XDG_CONFIG_HOME/airpack/settings.json`（Linux，默认 `~/.config/airpack/settings.json`），可用 `AIRPACK_CONFIG_DIR` 覆盖目录。
+- 自动更新：默认开启。启动时读取 GitHub Release 的最新清单（Windows 为 `manifest.json`，Linux 为 `manifest-linux.json`），发现新版本后下载更新包，校验 SHA-256 与 minisign 签名，替换程序并自动重启；GitHub 直连失败时自动改用代理地址（支持 `https://gh-proxy.org/` 这样的前缀，也支持 `{url}` 占位符）；可在设置页关闭自动更新或手动检查，检查或安装失败的原因显示在设置页。
 - 路径栏：后退、前进、上一级、归档内面包屑、筛选框；鼠标侧键与 Alt+←/→ 同样后退前进。
 - 左侧文件夹树：归档内的目录，可拖动宽度，点击即跳转。
 - 表格：名称、大小、压缩后、类型、修改时间；列可排序、可拖动宽度；Ctrl/Shift 多选；点空白处取消选择。

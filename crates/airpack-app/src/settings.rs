@@ -29,6 +29,9 @@ impl ThemeChoice {
     }
 }
 
+/// The GitHub proxy used when GitHub cannot be reached directly.
+pub const DEFAULT_GITHUB_PROXY: &str = "https://gh-proxy.org/";
+
 /// The user's preferences.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -41,6 +44,8 @@ pub struct Settings {
     pub appearance: ThemeChoice,
     /// Whether updates are checked and installed on start.
     pub auto_update: bool,
+    /// The GitHub proxy prefix or `{url}` template used when direct fetching fails.
+    pub github_proxy: String,
 }
 
 impl Default for Settings {
@@ -50,6 +55,7 @@ impl Default for Settings {
             show_pane: true,
             appearance: ThemeChoice::System,
             auto_update: true,
+            github_proxy: DEFAULT_GITHUB_PROXY.to_string(),
         }
     }
 }
@@ -121,9 +127,17 @@ mod tests {
             show_pane: false,
             appearance: ThemeChoice::Dark,
             auto_update: false,
+            github_proxy: "https://proxy.example/{url}".into(),
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);
+        std::fs::write(
+            &path,
+            r#"{"show_tree":true,"show_pane":true,"appearance":"system","auto_update":true}"#,
+        )
+        .unwrap();
+        assert_eq!(Settings::load(&path), Settings::default());
+        assert_eq!(Settings::load(&path).github_proxy, DEFAULT_GITHUB_PROXY);
         std::fs::write(&path, "not json").unwrap();
         assert_eq!(Settings::load(&path), Settings::default());
         assert_eq!(
