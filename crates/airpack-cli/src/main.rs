@@ -1238,13 +1238,22 @@ mod shell {
         }
     }
 
-    /// The versioned DLL next to the CLI, copying the fixed-name DLL into it when needed. A new
-    /// release's filename is free even while Explorer holds an older DLL loaded.
+    /// The versioned DLL next to the CLI, copying the current release's DLL into it when needed.
+    /// A new release's filename is free even while Explorer holds an older DLL loaded. When an
+    /// update could not replace the fixed name and staged the new DLL as `airpack_shell.dll.new`,
+    /// that copy is preferred over the possibly older fixed-name file.
     fn ensure_shell_dll(cli: &Path) -> io::Result<PathBuf> {
         let fixed = cli.with_file_name("airpack_shell.dll");
+        let staged = cli.with_file_name("airpack_shell.dll.new");
         let versioned = cli.with_file_name(dll_name());
-        if !versioned.exists() && fixed.exists() {
-            std::fs::copy(&fixed, &versioned)?;
+        if !versioned.exists() {
+            // A staged DLL belongs to this release only once the CLI itself was replaced; while
+            // `airpack.exe.new` exists it may be another release's DLL.
+            let use_staged = staged.exists() && !cli.with_file_name("airpack.exe.new").exists();
+            let source = if use_staged { &staged } else { &fixed };
+            if source.exists() {
+                std::fs::copy(source, &versioned)?;
+            }
         }
         if versioned.exists() {
             Ok(versioned)
@@ -1317,6 +1326,47 @@ mod shell {
         remove_legacy();
         notify_associations_changed();
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn write(dir: &Path, name: &str, content: &[u8]) {
+            std::fs::write(dir.join(name), content).unwrap();
+        }
+
+        #[test]
+        fn versioned_dll_prefers_the_staged_copy_over_the_locked_fixed_one() {
+            let dir = tempfile::tempdir().unwrap();
+            let cli = dir.path().join("airpack.exe");
+            write(dir.path(), "airpack_shell.dll", b"old");
+            write(dir.path(), "airpack_shell.dll.new", b"new");
+            let dll = ensure_shell_dll(&cli).unwrap();
+            assert_eq!(dll, dir.path().join(dll_name()));
+            assert_eq!(std::fs::read(&dll).unwrap(), b"new");
+        }
+
+        #[test]
+        fn versioned_dll_copies_the_fixed_copy_without_a_staged_one() {
+            let dir = tempfile::tempdir().unwrap();
+            let cli = dir.path().join("airpack.exe");
+            write(dir.path(), "airpack_shell.dll", b"fixed");
+            let dll = ensure_shell_dll(&cli).unwrap();
+            assert_eq!(dll, dir.path().join(dll_name()));
+            assert_eq!(std::fs::read(&dll).unwrap(), b"fixed");
+        }
+
+        #[test]
+        fn versioned_dll_ignores_a_staged_copy_while_the_cli_is_still_staged() {
+            let dir = tempfile::tempdir().unwrap();
+            let cli = dir.path().join("airpack.exe");
+            write(dir.path(), "airpack.exe.new", b"new cli");
+            write(dir.path(), "airpack_shell.dll", b"old");
+            write(dir.path(), "airpack_shell.dll.new", b"new");
+            let dll = ensure_shell_dll(&cli).unwrap();
+            assert_eq!(std::fs::read(&dll).unwrap(), b"old");
+        }
     }
 }
 

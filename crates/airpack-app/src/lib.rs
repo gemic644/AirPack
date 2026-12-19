@@ -4633,7 +4633,8 @@ fn shell_menu_guid() -> String {
 
 /// After an update that could not register the new shell classes itself (older releases did not
 /// run `airpack integrate` during self-update), the versioned classes are missing while the
-/// pre-versioned ones remain; run the sibling CLI to register the current release.
+/// pre-versioned ones remain; run the sibling CLI to register the current release. The CLI's
+/// `integrate` picks up a staged `airpack_shell.dll.new` when the fixed DLL was locked by Explorer.
 #[cfg(windows)]
 fn repair_shell_integration() {
     use std::os::windows::ffi::OsStrExt;
@@ -4667,7 +4668,8 @@ fn repair_shell_integration() {
     else {
         return;
     };
-    if cli.with_file_name("airpack_shell.dll.new").exists() {
+    // While the CLI itself is staged, the fixed `airpack.exe` is still the previous release.
+    if cli.with_file_name("airpack.exe.new").exists() {
         return;
     }
     let current = format!("Software\\Classes\\CLSID\\{}", shell_menu_guid());
