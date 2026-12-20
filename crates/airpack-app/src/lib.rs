@@ -11,8 +11,8 @@ mod updater;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use airpack_core::format::{
@@ -143,9 +143,6 @@ const PREVIEW_HEIGHT: f32 = 320.0;
 const OPEN_DIRS_KEPT: usize = 8;
 /// How long the status bar shows a message.
 const NOTICE_SECONDS: Duration = Duration::from_secs(8);
-/// How long preparing a drag must take before the status bar mentions it, so that a plain
-/// click on a row does not flash the message.
-const DRAG_NOTICE_AFTER: Duration = Duration::from_millis(250);
 /// The shortest path bar's filter box.
 const FILTER_WIDTH: f32 = 220.0;
 /// The declared widths of the file list's columns, with the name column resized to fill the
@@ -459,55 +456,22 @@ enum ExtractAsk {
     Dialog,
 }
 
-/// The archive and the top-level paths inside it that a drag out carries.
-type DragKey = (PathBuf, Vec<String>);
-
-/// Entries extracted into a temporary folder, ready to be dragged out to another program.
+/// Entries extracted into a temporary folder for a drag out another program asked for.
 struct PreparedDrag {
-    /// What was extracted.
-    key: DragKey,
     /// The extracted top-level entries, each under the name it has in the archive.
-    paths: Arc<[PathBuf]>,
+    paths: Vec<PathBuf>,
     /// Keeps them until the drag is over; moved to `open_dirs` once another program took them.
     dir: tempfile::TempDir,
 }
 
-/// What one cell of the file list looks like as a drag source: its row's selection and hover,
-/// the paths a drag from it would carry once they are ready, and whether its text is at the end.
-#[derive(Clone, Copy)]
-struct CellLook<'a> {
-    row: usize,
-    path: &'a str,
-    ready: Option<&'a Arc<[PathBuf]>>,
-    selected: bool,
-    hovered: bool,
-    align_end: bool,
-    /// Whether this is the first or last column, whose background reaches the row's edge.
-    first: bool,
-    last: bool,
-}
-
-/// What the file list's cells reported in one frame. The cells are containers the pointer can
-/// press, so that a drag can start from a row; the table's own handling of a click on a row is
-/// then done from these, in `table_ui`.
+/// What a drag out left for the app: the entries the program it was dropped on asked for, or
+/// why they could not be extracted.
 #[derive(Default)]
-struct CellEvents {
-    /// The row of a cell pressed this frame.
-    pressed: Option<usize>,
-    /// Whether a cell is held down, on the press or a later frame of it.
-    held: bool,
-    /// The row of a cell clicked this frame, and whether it was a double click.
-    clicked: Option<(usize, bool)>,
-    /// The row of a cell right-clicked this frame, and the cell's response.
-    secondary: Option<(usize, Response)>,
-    /// The row of a cell hovered this frame.
-    hovered: Option<usize>,
-    /// Whether a cell click changed the selection.
-    selection_changed: bool,
-    /// Each visible cell's row and response, to keep a right-click menu on the cell it opened at.
-    responses: Vec<(usize, Response)>,
-    /// The paths a drag out that started this frame carries.
-    drag: Option<Arc<[PathBuf]>>,
+struct DragOutcome {
+    /// The entries extracted when the drop target asked for the files.
+    prepared: Option<PreparedDrag>,
+    /// Why preparing the drag failed, if it did.
+    error: Option<String>,
 }
 
 /// Which list the paths from the file dialog `key` go to: `true` for the add dialog's,
@@ -557,18 +521,11 @@ pub struct AirPack {
     preview_aux: Option<jobs::Job>,
     opening: Option<jobs::Job>,
     open_dirs: Vec<tempfile::TempDir>,
-    /// Entries extracted for dragging out, and what they were extracted for.
-    drag_ready: Option<PreparedDrag>,
-    /// Extraction of entries for a drag, and what it is for.
-    drag_job: Option<(DragKey, jobs::Job)>,
-    /// Whether a drag out that carries extracted entries is in progress; its end is awaited.
-    drag_in_flight: bool,
+    /// Where a lazy drag out leaves the entries it extracted, shared with the drop target's
+    /// request for them.
+    drag_outcome: Arc<Mutex<DragOutcome>>,
     /// The paths the last drag out handed the system, for tests.
     last_drag: Option<Vec<PathBuf>>,
-    /// The row the pointer was over last frame, so every cell of it shows the row's hover.
-    hover_row: Option<usize>,
-    /// The cell response a right-click menu was opened on, while it is open.
-    menu_cell: Option<cpui::Id>,
     start: Option<PathBuf>,
     /// Whether the compression dialog with the sources given on the command line opens on the
     /// first frame.
@@ -739,12 +696,8 @@ impl AirPack {
             preview_aux: None,
             opening: None,
             open_dirs: Vec::new(),
-            drag_ready: None,
-            drag_job: None,
-            drag_in_flight: false,
+            drag_outcome: Arc::new(Mutex::new(DragOutcome::default())),
             last_drag: None,
-            hover_row: None,
-            menu_cell: None,
             start,
             open_compress_on_start: false,
             job_fraction: 0.0,
@@ -1208,9 +1161,7 @@ impl AirPack {
                 Err(Error::Cancelled) => self.notify("已取消".into(), Tone::Neutral),
                 Err(e) => self.error = Some(message(&e)),
             },
-            jobs::JobDone::Preview { .. }
-            | jobs::JobDone::OpenReady { .. }
-            | jobs::JobDone::DragReady { .. } => {}
+            jobs::JobDone::Preview { .. } | jobs::JobDone::OpenReady { .. } => {}
         }
     }
 
@@ -1241,7 +1192,6 @@ impl AirPack {
     ) {
         self.place = place;
         self.reloading = true;
-        self.clear_drag();
         if self.browser.is_none() {
             self.screen = Screen::Loading;
         }
@@ -1260,7 +1210,6 @@ impl AirPack {
     fn clear_view(&mut self) {
         self.clear_preview();
         self.cancel_opening();
-        self.clear_drag();
         self.browser = None;
         self.rows_key = None;
         self.rows.clear();
@@ -1272,8 +1221,6 @@ impl AirPack {
         self.tree_current = None;
         self.menu_open = false;
         self.menu_target = None;
-        self.menu_cell = None;
-        self.hover_row = None;
     }
 
     fn cancel_preview(&mut self) {
@@ -1385,100 +1332,20 @@ impl AirPack {
         }
     }
 
-    /// Cancels extracting entries for a drag, if one is running.
-    fn cancel_drag_job(&mut self) {
-        if let Some((_, job)) = self.drag_job.take() {
-            job.ctl.cancel();
-        }
-    }
-
-    /// Drops the entries prepared for a drag. Their folder is kept when a drag is in progress.
-    fn drop_drag_ready(&mut self) {
-        if let Some(ready) = self.drag_ready.take()
-            && self.drag_in_flight
-        {
-            self.keep_open_dir(ready.dir);
-        }
-    }
-
-    /// Forgets everything prepared for a drag.
-    fn clear_drag(&mut self) {
-        self.cancel_drag_job();
-        self.drop_drag_ready();
-    }
-
     /// Handles the end of a drag out: another program took the entries, or the drag was
     /// cancelled. A folder that was taken is kept for a while, as for an opened file, since the
     /// other program may copy from it after the drop.
     fn finish_drag_out(&mut self, end: DragEnd) {
-        if std::mem::take(&mut self.drag_in_flight) {
-            if let Some(ready) = self.drag_ready.take()
-                && matches!(end, DragEnd::Dropped)
-            {
+        let outcome =
+            std::mem::take(&mut *self.drag_outcome.lock().unwrap_or_else(|e| e.into_inner()));
+        if let Some(error) = outcome.error {
+            self.notice = Some((format!("无法准备拖出：{error}"), Tone::Warning, self.now));
+        }
+        if let Some(ready) = outcome.prepared {
+            self.last_drag = Some(ready.paths);
+            if matches!(end, DragEnd::Dropped) {
                 self.keep_open_dir(ready.dir);
             }
-            self.cancel_drag_job();
-        }
-    }
-
-    /// Reads what the drag preparation finished with.
-    fn poll_drag(&mut self) {
-        let Some((_, job)) = &self.drag_job else {
-            return;
-        };
-        match job.rx.try_recv() {
-            Ok(jobs::JobDone::DragReady { result }) => {
-                let Some((key, _)) = self.drag_job.take() else {
-                    return;
-                };
-                match result {
-                    Ok(payload) => {
-                        self.drop_drag_ready();
-                        self.drag_ready = Some(PreparedDrag {
-                            key,
-                            paths: payload.paths.into(),
-                            dir: payload.dir,
-                        });
-                    }
-                    Err(Error::Cancelled) => {}
-                    Err(e) => {
-                        self.notice = Some((
-                            format!("无法准备拖出：{}", message(&e)),
-                            Tone::Warning,
-                            self.now,
-                        ));
-                    }
-                }
-            }
-            Ok(_) => {}
-            Err(TryRecvError::Empty) => {}
-            Err(TryRecvError::Disconnected) => {
-                self.drag_job = None;
-            }
-        }
-    }
-
-    /// Drops prepared entries that are no longer what the selection would drag, once neither a
-    /// press nor a drag is using them.
-    fn settle_drag(&mut self) {
-        let (ready_stale, job_stale) = {
-            let browser = self
-                .browser
-                .as_ref()
-                .filter(|b| !b.selected.is_empty() && !b.needs_password());
-            let current = |key: &DragKey| {
-                browser.is_some_and(|b| drag_key_matches(key, &b.path, &b.selected))
-            };
-            (
-                self.drag_ready.as_ref().is_some_and(|r| !current(&r.key)),
-                self.drag_job.as_ref().is_some_and(|(key, _)| !current(key)),
-            )
-        };
-        if ready_stale {
-            self.drop_drag_ready();
-        }
-        if job_stale {
-            self.cancel_drag_job();
         }
     }
 
@@ -2389,31 +2256,14 @@ impl AirPack {
         let theme = ui.theme();
         let (muted, accent) = (theme.muted_foreground, theme.accent);
 
-        // What a press on a row drags: the selection when the row is part of it, otherwise the
-        // row alone. Its entries are extracted to a temporary folder before the system drag
-        // starts; the cells pick them up once they are ready while the button is still down.
-        let archive = browser.path.clone();
-        let selected_paths = &browser.selected;
-        let ready_key = self
-            .drag_ready
-            .as_ref()
-            .filter(|_| self.job.is_none())
-            .map(|r| r.key.clone());
-        let ready_paths = self
-            .drag_ready
-            .as_ref()
-            .filter(|_| self.job.is_none())
-            .map(|r| r.paths.clone());
-        let selection_ready = match (&ready_key, &ready_paths) {
-            (Some(key), Some(paths))
-                if key.0 == archive && key.1.iter().eq(selected_paths.iter()) =>
-            {
-                Some(paths.clone())
-            }
-            _ => None,
-        };
-        let hover_row = self.hover_row;
-        let mut events = CellEvents::default();
+        // What a drag from a row carries: the selection when the row is part of it, otherwise
+        // the row alone. The entries are extracted only once the program they are dropped on
+        // asks for them, so the drag starts at once and a large selection needs no held button.
+        let current: &Browser = browser;
+        let selected_paths = &current.selected;
+        let outcome = Arc::clone(&self.drag_outcome);
+        let can_drag = self.job.is_none() && !current.needs_password();
+        let mut warn_password = false;
 
         let (response, hovered, activated, sort_changed) = if rows.is_empty() {
             let filtered = !browser.filter.is_empty();
@@ -2474,59 +2324,38 @@ impl AirPack {
                     .column_widths(&mut widths)
                     .show(|row, i| {
                         let child = &rows[i];
-                        let selected_here = selected_paths.contains(&child.path);
-                        let ready = if selected_here {
-                            selection_ready.clone()
-                        } else if let (Some(key), Some(paths)) = (&ready_key, &ready_paths)
-                            && key.0 == archive
-                            && key.1.len() == 1
-                            && key.1[0] == child.path
-                        {
-                            Some(paths.clone())
-                        } else {
-                            None
-                        };
-                        let look = CellLook {
-                            row: i,
-                            path: &child.path,
-                            ready: ready.as_ref(),
-                            selected: selected_here,
-                            hovered: hover_row == Some(i),
-                            align_end: false,
-                            first: false,
-                            last: false,
-                        };
-                        let first = CellLook {
-                            first: true,
-                            ..look
-                        };
-                        let end = CellLook {
-                            align_end: true,
-                            ..look
-                        };
-                        let last = CellLook { last: true, ..look };
+                        let row_response = row.response();
                         row.cell(|ui| {
-                            drag_cell(ui, &first, &mut events, |ui| {
-                                ui.row().gap(8).w_fill().children(|ui| {
-                                    let color = if child.is_dir { accent } else { muted };
-                                    ui.icon(child.icon).size(16).text_color(color);
-                                    ui.text(&child.name).truncate();
-                                    if child.encrypted {
-                                        ui.icon(IconName::Lock).size(12).text_color(muted);
-                                    }
-                                });
+                            ui.row().gap(8).w_fill().children(|ui| {
+                                let color = if child.is_dir { accent } else { muted };
+                                ui.icon(child.icon).size(16).text_color(color);
+                                ui.text(&child.name).truncate();
+                                if child.encrypted {
+                                    ui.icon(IconName::Lock).size(12).text_color(muted);
+                                }
                             });
+                            if can_drag {
+                                let _ = ui.drag_out(&row_response, || {
+                                    let tops = if selected_paths.contains(&child.path) {
+                                        selected_paths.clone()
+                                    } else {
+                                        BTreeSet::from([child.path.clone()])
+                                    };
+                                    drag_out_later(current, tops, &outcome)
+                                });
+                            } else if current.needs_password()
+                                && ui.input().pressed
+                                && row_response.pressed()
+                            {
+                                warn_password = true;
+                            }
                         });
                         let size = if child.is_dir {
                             String::new()
                         } else {
                             size_text(child.size)
                         };
-                        row.cell(|ui| {
-                            drag_cell(ui, &end, &mut events, |ui| {
-                                ui.text(size);
-                            });
-                        });
+                        row.text(size);
                         let packed = if child.is_dir {
                             String::new()
                         } else if child.packed == 0 {
@@ -2534,91 +2363,15 @@ impl AirPack {
                         } else {
                             size_text(child.packed)
                         };
-                        row.cell(|ui| {
-                            drag_cell(ui, &end, &mut events, |ui| {
-                                ui.text(packed);
-                            });
-                        });
-                        row.cell(|ui| {
-                            drag_cell(ui, &look, &mut events, |ui| {
-                                ui.text(&child.kind);
-                            });
-                        });
-                        let modified = match child.modified {
+                        row.text(packed);
+                        row.text(&child.kind);
+                        row.text(match child.modified {
                             Some(time) => time_text(time, child.zone_known, false),
                             None => String::new(),
-                        };
-                        row.cell(|ui| {
-                            drag_cell(ui, &last, &mut events, |ui| {
-                                ui.text(modified);
-                            });
                         });
                         row.tooltip(&child.path);
                     });
                 let response = table.response();
-                // The cells took the click the table would have seen on the row. Its selection
-                // rules are applied here, and its anchor and current row are kept in step so
-                // that Shift+click and the arrow keys go on from the same row.
-                let (command, shift) = (ui.input().command, ui.input().shift);
-                if let Some((row, _)) = events.clicked {
-                    let anchor = ui.local((response.id(), "anchor"), || None::<usize>);
-                    if command {
-                        if !selected.remove(&row) {
-                            selected.insert(row);
-                        }
-                        ui.local_mut(
-                            (response.id(), "anchor"),
-                            || None::<usize>,
-                            |a| {
-                                *a = Some(row);
-                            },
-                        );
-                    } else if shift {
-                        let from = anchor.unwrap_or(row);
-                        let (first, last) = (from.min(row), from.max(row));
-                        selected.clear();
-                        selected.extend(first..=last);
-                    } else {
-                        selected.clear();
-                        selected.insert(row);
-                        ui.local_mut(
-                            (response.id(), "anchor"),
-                            || None::<usize>,
-                            |a| {
-                                *a = Some(row);
-                            },
-                        );
-                    }
-                    ui.local_mut(
-                        (response.id(), "selected"),
-                        || None::<usize>,
-                        |s| {
-                            *s = Some(row);
-                        },
-                    );
-                    events.selection_changed = true;
-                }
-                if let Some((row, _)) = events.secondary {
-                    if !selected.contains(&row) {
-                        selected.clear();
-                        selected.insert(row);
-                        ui.local_mut(
-                            (response.id(), "anchor"),
-                            || None::<usize>,
-                            |a| {
-                                *a = Some(row);
-                            },
-                        );
-                        events.selection_changed = true;
-                    }
-                    ui.local_mut(
-                        (response.id(), "selected"),
-                        || None::<usize>,
-                        |s| {
-                            *s = Some(row);
-                        },
-                    );
-                }
                 (table, response)
             });
             (
@@ -2638,8 +2391,15 @@ impl AirPack {
         }
         self.table_response = Some(response);
         self.table_focused = response.focused();
+        if warn_password {
+            self.notice = Some((
+                "这个文件已加密，请先在状态栏输入密码".into(),
+                Tone::Warning,
+                self.now,
+            ));
+        }
 
-        if !rows.is_empty() && (response.changed() || events.selection_changed) {
+        if !rows.is_empty() && response.changed() {
             browser.selected = selected.iter().map(|&i| rows[i].path.clone()).collect();
         }
         if !rows.is_empty() {
@@ -2654,12 +2414,7 @@ impl AirPack {
                 self.list_offset = ui.scroll_offset(&response);
                 self.list_offset_x = ui.scroll_offset_x(&response);
             }
-            if self.refocus_table
-                || events.pressed.is_some()
-                || events.held
-                || events.clicked.is_some()
-                || events.secondary.is_some()
-            {
+            if self.refocus_table {
                 ui.focus(&response);
                 // The keys that act on the list are read before the list is drawn, so it
                 // counts as having the keyboard from this frame on.
@@ -2667,53 +2422,6 @@ impl AirPack {
             }
         }
         self.refocus_table = false;
-
-        // A drag that got its paths this frame is now in the system's hands.
-        if let Some(paths) = events.drag.take() {
-            self.drag_in_flight = true;
-            self.last_drag = Some(paths.iter().cloned().collect());
-        }
-        // A press on a row asks for what it would drag to be extracted. The drag starts on the
-        // frame the entries are ready, while the button is still down.
-        if let Some(i) = events.pressed
-            && let Some(child) = rows.get(i)
-        {
-            let tops: BTreeSet<String> = if browser.selected.contains(&child.path) {
-                browser.selected.clone()
-            } else {
-                BTreeSet::from([child.path.clone()])
-            };
-            if browser.needs_password() {
-                self.notice = Some((
-                    "这个文件已加密，请先在状态栏输入密码".into(),
-                    Tone::Warning,
-                    self.now,
-                ));
-            } else if self.job.is_none() {
-                let waker = ui.waker();
-                prepare_drag_entries(
-                    &mut self.drag_ready,
-                    &mut self.drag_job,
-                    browser,
-                    &tops,
-                    waker,
-                );
-            }
-        }
-
-        // The row under the pointer, whether the pointer is over one of its cells or between
-        // them; every cell of the row shows the hover on the next frame.
-        let hovered = hovered.or(events.hovered);
-        if self.hover_row != hovered {
-            self.hover_row = hovered;
-            ui.request_repaint();
-        }
-        let activated = activated.or_else(|| {
-            events
-                .clicked
-                .filter(|(_, double)| *double)
-                .map(|(row, _)| row)
-        });
 
         // Clicking the space below the rows clears the selection, as in a file manager.
         let mut restart = false;
@@ -2738,27 +2446,10 @@ impl AirPack {
 
         // The row or the blank space that was right-clicked, remembered from the frame the menu
         // opened on: afterwards the pointer rests on the menu, not on the list.
-        let cell_menu = match &events.secondary {
-            Some((_, resp)) => Some(*resp),
-            None => self.menu_cell.and_then(|id| {
-                events
-                    .responses
-                    .iter()
-                    .find(|(_, r)| r.id() == id)
-                    .map(|(_, r)| *r)
-            }),
-        };
-        if let Some((row, resp)) = events.secondary {
-            self.menu_target = Some(rows.get(row).map(|r| r.path.clone()));
-            self.menu_cell = Some(resp.id());
+        if response.secondary_clicked() {
+            self.menu_target = Some(hovered.map(|i| rows[i].path.clone()));
             if !self.menu_open {
                 // While the menu is up the arrow keys belong to it, not to the list.
-                ui.clear_focus();
-            }
-        } else if response.secondary_clicked() {
-            self.menu_target = Some(hovered.map(|i| rows[i].path.clone()));
-            self.menu_cell = None;
-            if !self.menu_open {
                 ui.clear_focus();
             }
         }
@@ -2777,9 +2468,8 @@ impl AirPack {
             ready: self.job.is_none(),
         };
         let on_row = matches!(&self.menu_target, Some(Some(_)));
-        let menu_response = cell_menu.unwrap_or(response);
         let chosen = ui
-            .context_menu(&menu_response)
+            .context_menu(&response)
             .children(|ui| list_menu(ui, &info, on_row));
         let open = chosen.is_some();
         if self.menu_open && !open && !rows.is_empty() && !ui.input().pressed {
@@ -2791,7 +2481,6 @@ impl AirPack {
         self.menu_open = open;
         if !open {
             self.menu_target = None;
-            self.menu_cell = None;
             if self.menu_restart {
                 self.menu_restart = false;
                 restart = true;
@@ -2916,13 +2605,8 @@ impl AirPack {
         let selected: BTreeSet<String> = browser.selected.clone();
         let needs_password = browser.needs_password();
         let can_drag = !selected.is_empty() && self.job.is_none() && !needs_password;
-        let selection_ready: Option<Arc<[PathBuf]>> = self
-            .drag_ready
-            .as_ref()
-            .filter(|r| drag_key_matches(&r.key, &archive, &selected))
-            .map(|r| r.paths.clone());
+        let outcome = Arc::clone(&self.drag_outcome);
         let single_file = matches!(chosen.as_slice(), [one] if !one.is_dir);
-        let mut start_prep = false;
         let mut warn_password = false;
         let mut open_path = None;
         ui.scroll().w_fill().h_fill().children(|ui| {
@@ -3032,38 +2716,33 @@ impl AirPack {
                                     PreviewState::None => {}
                                 },
                             );
-                            // Dragging the preview out hands the file to another program. The file
-                            // is already extracted for the preview; a preview that was not extracted
-                            // takes the same path as the list: its entries are extracted until ready.
-                            let ready: Option<Vec<PathBuf>> = file
-                                .clone()
-                                .map(|f| vec![f])
-                                .or_else(|| selection_ready.as_ref().map(|p| p.to_vec()));
-                            if let Some(paths) = ready {
-                                let from_preview = file.is_some();
+                            // Dragging the preview out hands the file to another program. A file
+                            // already extracted for the preview goes as it is; one that was not
+                            // extracted yet is extracted when the target asks for it, as from the
+                            // list.
+                            let from_preview = file.is_some();
+                            if let Some(path) = file {
                                 let started = std::cell::Cell::new(false);
                                 let dropped = ui.drag_out(&card, || {
                                     started.set(true);
-                                    DragOut::files(paths.iter().cloned())
+                                    DragOut::files([path.clone()])
                                 });
                                 if started.get() {
-                                    self.drag_in_flight = true;
-                                    self.last_drag = Some(paths.clone());
+                                    self.last_drag = Some(vec![path]);
                                 }
-                                if matches!(dropped, Some(DragEnd::Dropped)) && from_preview {
+                                if matches!(dropped, Some(DragEnd::Dropped)) {
                                     // Another program took the file: its folder is kept when the
                                     // selection moves on, as for a file opened here.
                                     self.preview_opened = true;
                                 }
-                            } else if ui.input().pressed && card.pressed() {
-                                if needs_password {
-                                    warn_password = true;
-                                } else if can_drag {
-                                    let _ = ui.drag_out(&card, DragOut::default);
-                                    start_prep = true;
-                                }
+                            } else if can_drag {
+                                let _ = ui.drag_out(&card, || {
+                                    drag_out_later(browser, selected.clone(), &outcome)
+                                });
+                            } else if needs_password && ui.input().pressed && card.pressed() {
+                                warn_password = true;
                             }
-                            if file.is_some() && cfg!(any(windows, target_os = "macos")) {
+                            if from_preview && cfg!(any(windows, target_os = "macos")) {
                                 ui.text("可以把预览拖到其他程序").muted().text_sm();
                             }
                             if ui
@@ -3099,36 +2778,19 @@ impl AirPack {
                     }
                 });
             if !single_file {
-                if let Some(paths) = &selection_ready {
-                    let started = std::cell::Cell::new(false);
+                if can_drag {
                     let _ = ui.drag_out(&pane, || {
-                        started.set(true);
-                        DragOut::files(paths.iter().cloned())
+                        drag_out_later(browser, selected.clone(), &outcome)
                     });
-                    if started.get() {
-                        self.drag_in_flight = true;
-                        self.last_drag = Some(paths.iter().cloned().collect());
-                    }
-                } else if !chosen.is_empty() && ui.input().pressed && pane.pressed() {
-                    if needs_password {
-                        warn_password = true;
-                    } else if can_drag {
-                        let _ = ui.drag_out(&pane, DragOut::default);
-                        start_prep = true;
-                    }
+                } else if !chosen.is_empty()
+                    && needs_password
+                    && ui.input().pressed
+                    && pane.pressed()
+                {
+                    warn_password = true;
                 }
             }
         });
-        if start_prep && let Some(browser) = self.browser.as_ref() {
-            let waker = ui.waker();
-            prepare_drag_entries(
-                &mut self.drag_ready,
-                &mut self.drag_job,
-                browser,
-                &selected,
-                waker,
-            );
-        }
         if warn_password {
             self.notice = Some((
                 "这个文件已加密，请先在状态栏输入密码".into(),
@@ -3270,14 +2932,6 @@ impl AirPack {
                 if job.cancellable && ui.button("取消").small().clicked() {
                     job.ctl.cancel();
                 }
-            }
-            if let Some((_, job)) = &self.drag_job
-                && job.started.elapsed() >= DRAG_NOTICE_AFTER
-            {
-                ui.row().gap(6).children(|ui| {
-                    ui.spinner();
-                    ui.text("正在准备拖出…").muted();
-                });
             }
         });
     }
@@ -4183,82 +3837,6 @@ impl AirPack {
         }
     }
 }
-/// Draws one cell of the file list inside a container that fills the row's height and takes
-/// the pointer. A cell that is pressed records the press, so the entries it would drag can be
-/// extracted; once they are ready, the cell starts the drag out. Clicks and right-clicks are
-/// recorded too, for `table_ui` to apply the selection rules the table itself would have.
-fn drag_cell<R>(
-    ui: &mut Ui<'_>,
-    look: &CellLook<'_>,
-    events: &mut CellEvents,
-    content: impl FnOnce(&mut Ui<'_>) -> R,
-) -> Response {
-    let theme = ui.theme();
-    // The table's row no longer sees the pointer over a cell, so the row's hover is drawn on
-    // its cells, with the same fade.
-    let hover = ui.animate(
-        ("row hover", look.row),
-        if look.hovered { 1.0 } else { 0.0 },
-    );
-    // Stretch the hover background into the gaps around the cell, reaching the row's edge on
-    // the outer columns, so a hovered row is one continuous band. The padding restores the
-    // content box to the cell's own width.
-    let left = if look.first {
-        TABLE_COLUMN_GAP
-    } else {
-        TABLE_COLUMN_GAP / 2.0
-    };
-    let right = if look.last {
-        TABLE_COLUMN_GAP
-    } else {
-        TABLE_COLUMN_GAP / 2.0
-    };
-    let mut cell = ui
-        .row()
-        .w_fill()
-        .h(ROW_HEIGHT)
-        .ml(-left)
-        .mr(-right)
-        .pl(left)
-        .pr(right);
-    if look.align_end {
-        cell = cell.justify_end();
-    }
-    if !look.selected && hover > 0.0 {
-        cell = cell.bg(theme.muted.alpha(hover));
-    }
-    let (_, response) = cell.children_with_response(content);
-    if response.hovered() {
-        events.hovered = Some(look.row);
-        ui.tooltip(&response, look.path);
-    }
-    if response.pressed() {
-        events.held = true;
-    }
-    let pressed_now = ui.input().pressed && response.pressed();
-    if pressed_now {
-        events.pressed = Some(look.row);
-    }
-    if response.clicked() {
-        events.clicked = Some((look.row, response.double_clicked()));
-    }
-    if response.secondary_clicked() {
-        events.secondary = Some((look.row, response));
-    }
-    events.responses.push((look.row, response));
-    if let Some(paths) = look.ready {
-        let offered = paths.clone();
-        let _ = ui.drag_out(&response, || {
-            events.drag = Some(offered.clone());
-            DragOut::files(offered.iter().cloned())
-        });
-    } else if pressed_now {
-        // The press must reach the framework's drag handling now, so that moving the pointer
-        // far enough later starts the drag out once the entries are ready.
-        let _ = ui.drag_out(&response, DragOut::default);
-    }
-    response
-}
 
 /// Declares the folders under `dir` in the tree, deepest first.
 fn tree_items<'t, 'a>(
@@ -4464,11 +4042,6 @@ impl App for AirPack {
         if let Some(end) = ui.input().drag_ended {
             self.finish_drag_out(end);
         }
-        self.poll_drag();
-        if !ui.input().down && !self.drag_in_flight {
-            // The press that asked for entries to be extracted is over without a drag.
-            self.cancel_drag_job();
-        }
         self.poll_dialogs(ui, &waker);
 
         if self.job.is_none() && !self.modal(ui) {
@@ -4508,14 +4081,7 @@ impl App for AirPack {
         #[cfg(windows)]
         self.title_bar(ui, &title);
 
-        if !ui.input().down && !self.drag_in_flight {
-            self.settle_drag();
-        }
-        if self.job.is_some()
-            || self.preview_aux.is_some()
-            || self.opening.is_some()
-            || self.drag_job.is_some()
-        {
+        if self.job.is_some() || self.preview_aux.is_some() || self.opening.is_some() {
             ui.request_repaint_after(airpack_core::job::PROGRESS_INTERVAL);
         }
     }
@@ -4570,20 +4136,12 @@ impl AirPack {
 
     /// Whether a background job is running, for tests.
     pub fn is_busy(&self) -> bool {
-        self.job.is_some()
-            || self.preview_aux.is_some()
-            || self.opening.is_some()
-            || self.drag_job.is_some()
+        self.job.is_some() || self.preview_aux.is_some() || self.opening.is_some()
     }
 
     /// The paths the last drag out handed the system, for tests.
     pub fn last_drag(&self) -> Option<&[PathBuf]> {
         self.last_drag.as_deref()
-    }
-
-    /// Whether entries are ready to be dragged out, for tests.
-    pub fn drag_ready(&self) -> bool {
-        self.drag_ready.is_some()
     }
 
     /// Selects one path in the open archive, for tests.
@@ -4727,42 +4285,54 @@ fn alt_arrow(ui: &mut Ui<'_>, key: Key) -> bool {
     pressed
 }
 
-/// Whether `key` is what dragging the selection `selected` of the archive at `archive` carries.
-fn drag_key_matches(key: &DragKey, archive: &Path, selected: &BTreeSet<String>) -> bool {
-    key.0 == archive && key.1.len() == selected.len() && key.1.iter().eq(selected.iter())
+/// Extracts the top-level entries `entries` for a drag out that another program asked for,
+/// keeping the folder in `outcome` so that it lives until the drag ends. Returns the paths to
+/// hand over, or none when the entries could not be extracted.
+fn prepare_drag_out(
+    archive: &Path,
+    selection: Selection,
+    entries: &[String],
+    password: Option<String>,
+    outcome: &Mutex<DragOutcome>,
+) -> Vec<PathBuf> {
+    match jobs::prepare_drag(archive, selection, entries, password) {
+        Ok(payload) => {
+            let paths = payload.paths.clone();
+            *outcome.lock().unwrap_or_else(|e| e.into_inner()) = DragOutcome {
+                prepared: Some(PreparedDrag {
+                    paths: paths.clone(),
+                    dir: payload.dir,
+                }),
+                error: None,
+            };
+            paths
+        }
+        Err(e) => {
+            let mut outcome = outcome.lock().unwrap_or_else(|e| e.into_inner());
+            outcome.prepared = None;
+            outcome.error = Some(message(&e));
+            Vec::new()
+        }
+    }
 }
 
-/// Starts extracting the top-level entries `tops` of `browser` so that they can be dragged out,
-/// unless they are already prepared or being extracted.
-fn prepare_drag_entries(
-    drag_ready: &mut Option<PreparedDrag>,
-    drag_job: &mut Option<(DragKey, jobs::Job)>,
+/// A drag out of the top-level entries `tops` of `browser`. The entries are extracted only when
+/// the program they are dropped on asks for them, so the drag starts at once.
+fn drag_out_later(
     browser: &Browser,
-    tops: &BTreeSet<String>,
-    waker: Waker,
-) {
-    let key: DragKey = (browser.path.clone(), tops.iter().cloned().collect());
-    if drag_ready.as_ref().is_some_and(|r| r.key == key)
-        || drag_job.as_ref().is_some_and(|(k, _)| *k == key)
-    {
-        return;
-    }
-    if let Some((_, job)) = drag_job.take() {
-        job.ctl.cancel();
-    }
-    *drag_ready = None;
-    let selection = Selection::Paths(browser.expand_paths(tops));
-    let totals = browser.paths_totals(tops);
-    let entries: Vec<String> = tops.iter().cloned().collect();
-    let job = jobs::spawn_drag(
-        browser.path.clone(),
-        selection,
-        entries,
-        browser.password.clone(),
-        (totals.bytes, totals.files),
-        waker,
-    );
-    *drag_job = Some((key, job));
+    tops: BTreeSet<String>,
+    outcome: &Arc<Mutex<DragOutcome>>,
+) -> DragOut {
+    *outcome.lock().unwrap_or_else(|e| e.into_inner()) = DragOutcome::default();
+    let count = tops.len();
+    let archive = browser.path.clone();
+    let selection = Selection::Paths(browser.expand_paths(&tops));
+    let entries: Vec<String> = tops.into_iter().collect();
+    let password = browser.password.clone();
+    let outcome = Arc::clone(outcome);
+    DragOut::files_later(count, move || {
+        prepare_drag_out(&archive, selection, &entries, password, &outcome)
+    })
 }
 
 /// What to tell the user about an error from the engine.
@@ -4961,5 +4531,105 @@ mod tests {
     #[test]
     fn the_window_is_opened_with_the_system_title_bar_only_off_windows() {
         assert_eq!(window_options().decorations, !cfg!(windows));
+    }
+
+    #[test]
+    fn a_lazy_drag_extracts_the_entries_when_the_target_asks_for_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("a.txt");
+        std::fs::write(&source, b"hello\n").unwrap();
+        let archive = tmp.path().join("plain.zip");
+        airpack_core::format::create(
+            &archive,
+            FormatId::Zip,
+            &[Source {
+                path: source,
+                name: "a.txt".into(),
+                kind: EntryKind::File,
+            }],
+            &CreateOptions::default(),
+            &airpack_core::job::JobCtl::new(),
+        )
+        .unwrap();
+        let entries = vec!["a.txt".to_string()];
+        let outcome = Mutex::new(DragOutcome::default());
+        let paths = prepare_drag_out(
+            &archive,
+            Selection::Paths(entries.iter().cloned().collect()),
+            &entries,
+            None,
+            &outcome,
+        );
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].file_name().unwrap(), "a.txt");
+        assert_eq!(std::fs::read(&paths[0]).unwrap(), b"hello\n");
+        let outcome = outcome.into_inner().unwrap();
+        assert!(outcome.error.is_none());
+        let prepared = outcome.prepared.expect("the folder is kept for the drag");
+        assert_eq!(prepared.paths, paths);
+        assert!(prepared.dir.path().exists());
+    }
+
+    #[test]
+    fn a_lazy_drag_that_cannot_extract_offers_no_files_and_says_why() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("missing.zip");
+        let entries = vec!["a.txt".to_string()];
+        let outcome = Mutex::new(DragOutcome::default());
+        let paths = prepare_drag_out(
+            &archive,
+            Selection::Paths(entries.iter().cloned().collect()),
+            &entries,
+            None,
+            &outcome,
+        );
+        assert!(paths.is_empty());
+        let outcome = outcome.into_inner().unwrap();
+        assert!(outcome.prepared.is_none());
+        assert!(outcome.error.is_some());
+    }
+
+    #[test]
+    fn a_dropped_lazy_drag_keeps_its_folder_and_a_cancelled_one_cleans_it_up() {
+        let mut app = AirPack::new(None);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_path_buf();
+        *app.drag_outcome.lock().unwrap() = DragOutcome {
+            prepared: Some(PreparedDrag {
+                paths: vec![path.join("a.txt")],
+                dir,
+            }),
+            error: None,
+        };
+        app.finish_drag_out(DragEnd::Dropped);
+        assert_eq!(app.open_dirs.len(), 1);
+        assert!(path.exists());
+        assert_eq!(app.last_drag(), Some(&[path.join("a.txt")][..]));
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_path_buf();
+        *app.drag_outcome.lock().unwrap() = DragOutcome {
+            prepared: Some(PreparedDrag {
+                paths: vec![path.join("a.txt")],
+                dir,
+            }),
+            error: None,
+        };
+        app.finish_drag_out(DragEnd::Cancelled);
+        assert!(!path.exists(), "a cancelled drag leaves no folder behind");
+    }
+
+    #[test]
+    fn a_failed_lazy_drag_tells_the_user_once_the_drag_ends() {
+        let mut app = AirPack::new(None);
+        *app.drag_outcome.lock().unwrap() = DragOutcome {
+            prepared: None,
+            error: Some("不支持的归档格式".into()),
+        };
+        app.finish_drag_out(DragEnd::Dropped);
+        assert!(matches!(
+            &app.notice,
+            Some((text, Tone::Warning, _)) if text == "无法准备拖出：不支持的归档格式"
+        ));
     }
 }

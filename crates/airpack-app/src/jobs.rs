@@ -52,11 +52,6 @@ pub enum JobDone {
         /// The extracted file and the temporary folder holding it.
         result: Result<(PathBuf, tempfile::TempDir), Error>,
     },
-    /// Entries were extracted into a temporary folder so that they can be dragged out.
-    DragReady {
-        /// The extracted entries and the temporary folder holding them.
-        result: Result<DragPayload, Error>,
-    },
     /// An update finished.
     Updated {
         /// The archive path.
@@ -319,14 +314,15 @@ fn extract_one(
 
 /// Extracts the top-level entries `entries`, all covered by `selection`, into a fresh temporary
 /// folder. Each path returned names the entry itself, so that another program takes it under
-/// the name the archive gives it.
-fn prepare_drag(
+/// the name the archive gives it. Called on the window thread when the program a drag was
+/// dropped on asks for the files.
+pub(crate) fn prepare_drag(
     archive: &std::path::Path,
     selection: Selection,
     entries: &[String],
     password: Option<String>,
-    ctl: &JobCtl,
 ) -> Result<DragPayload, Error> {
+    let ctl = JobCtl::new();
     let dir = tempfile::Builder::new()
         .prefix("airpack-drag-")
         .tempdir()
@@ -341,7 +337,7 @@ fn prepare_drag(
             password,
             flatten: false,
         },
-        ctl,
+        &ctl,
     )?;
     if let Some(unsafe_entry) = report.unsafe_entries.first() {
         return Err(Error::UnsafePath(unsafe_entry.clone()));
@@ -371,34 +367,6 @@ fn prepare_drag(
         return Err(Error::Corrupt("no selected entries were extracted".into()));
     }
     Ok(DragPayload { paths, dir })
-}
-
-/// Extracts the top-level entries `entries` so that another program can take them by a drag.
-/// `selection` is every entry they cover, as the engine expects.
-pub fn spawn_drag(
-    archive: PathBuf,
-    selection: Selection,
-    entries: Vec<String>,
-    password: Option<String>,
-    totals: (u64, u64),
-    waker: Waker,
-) -> Job {
-    let (tx, rx) = channel();
-    let ctl = JobCtl::new();
-    ctl.set_totals(totals.0, totals.1);
-    let c = ctl.clone();
-    std::thread::spawn(move || {
-        let result = prepare_drag(&archive, selection, &entries, password, &c);
-        let _ = tx.send(JobDone::DragReady { result });
-        waker.wake();
-    });
-    Job {
-        label: "准备拖出".into(),
-        ctl,
-        rx,
-        started: Instant::now(),
-        cancellable: true,
-    }
 }
 
 /// Extracts one entry and reads its first `limit` bytes for the preview panel.
@@ -568,7 +536,6 @@ mod tests {
             Selection::Paths(entries.iter().cloned().collect()),
             &entries,
             None,
-            &JobCtl::new(),
         )
         .unwrap();
         assert_eq!(payload.paths.len(), 1);
@@ -582,7 +549,6 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let archive = tmp.path().join("evil.zip");
         zip_with_entry(&archive, "../evil.txt", b"owned\n");
-        let ctl = JobCtl::new();
         for name in [
             "../evil.txt",
             "/etc/passwd",
@@ -595,7 +561,6 @@ mod tests {
                 Selection::Paths(entries.iter().cloned().collect()),
                 &entries,
                 None,
-                &ctl,
             );
             match result {
                 Ok(payload) => {
@@ -619,7 +584,6 @@ mod tests {
             Selection::Paths(entries.iter().cloned().collect()),
             &entries,
             None,
-            &JobCtl::new(),
         );
         assert!(matches!(result, Err(Error::Corrupt(_))));
     }

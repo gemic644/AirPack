@@ -10,7 +10,7 @@ use airpack_core::FormatId;
 use airpack_core::format::{self, CreateOptions, Source};
 use airpack_core::job::JobCtl;
 use airpack_core::model::EntryKind;
-use cpui::{Key, Shortcut, Theme};
+use cpui::{DragOut, Key, Shortcut, Theme};
 use cpui_test::{Harness, Role, Setup};
 
 /// Compares with the reference image unless CI asked to skip pixel comparisons (fonts differ
@@ -1329,7 +1329,7 @@ fn a_right_click_on_the_blank_space_starts_the_selection_over_once_the_menu_clos
     assert_eq!(h.app.selected(), ["files/empty"]);
 }
 
-/// The file name of each dragged path, in order.
+/// The file name of each path the last drag out handed the system, in order.
 fn dragged_names(h: &Harness<AirPack>) -> Vec<String> {
     h.app
         .last_drag()
@@ -1339,17 +1339,13 @@ fn dragged_names(h: &Harness<AirPack>) -> Vec<String> {
         .collect()
 }
 
-/// Drags `from` to a point away from it, holding the button down while `ready` is waited for, as
-/// a person does while the entries are extracted.
-fn drag_from(h: &mut Harness<AirPack>, from: (f32, f32)) {
+/// Presses at `from` and moves far enough to start a drag out, without waiting for anything to
+/// be extracted: the files are extracted only when the target asks for them.
+fn drag_from(h: &mut Harness<AirPack>, from: (f32, f32)) -> DragOut {
     h.press_at(from);
-    wait(h, |h| h.app.drag_ready());
-    assert!(
-        h.app.drag_ready(),
-        "entries were not prepared: {:?}",
-        h.app.last_error()
-    );
-    h.move_to((from.0 + 24.0, from.1 + 24.0));
+    h.move_to((from.0 + 24.0, from.1 + 24.0))
+        .drag_out
+        .expect("a drag out was started")
 }
 
 #[test]
@@ -1359,18 +1355,13 @@ fn a_row_drags_the_file_out_for_extraction() {
     h.app.enter_dir("files");
     h.frame();
     let from = row(&h, "readme.txt");
-    drag_from(&mut h, from);
-    // The framework is handed the extracted file, named as it is in the archive.
-    let paths = h.app.last_drag().expect("a drag out was started");
-    assert_eq!(dragged_names(&h), ["readme.txt"]);
-    assert_eq!(fs::read(&paths[0]).unwrap(), b"hello\nworld\n");
-    let offered = h
-        .output()
-        .drag_out
-        .as_ref()
-        .expect("the system was asked to drag");
-    assert_eq!(offered.as_files(), paths);
-    assert_eq!(offered.label(), "readme.txt");
+    let out = drag_from(&mut h, from);
+    // The system drag starts at once; the file is extracted only when the target asks for it.
+    assert_eq!(out.label(), "1 file");
+    assert!(out.as_files().is_empty());
+    // The drag is not a click: releasing it leaves the selection as it was.
+    h.release();
+    assert_eq!(h.app.selected_count(), 0);
 }
 
 #[test]
@@ -1385,18 +1376,11 @@ fn a_row_drags_the_whole_selection_including_folders() {
     h.hold_command(false);
     assert_eq!(h.app.selected(), ["files/readme.txt", "files/sub"]);
     let from = row(&h, "readme.txt");
-    drag_from(&mut h, from);
-    let paths = h.app.last_drag().expect("a drag out was started");
-    assert_eq!(dragged_names(&h), ["readme.txt", "sub"]);
-    assert_eq!(fs::read(&paths[0]).unwrap(), b"hello\nworld\n");
-    assert!(paths[1].is_dir());
-    assert_eq!(fs::read(paths[1].join("inner.txt")).unwrap(), b"inner\n");
-    let offered = h
-        .output()
-        .drag_out
-        .as_ref()
-        .expect("the system was asked to drag");
-    assert_eq!(offered.label(), "2 files");
+    let out = drag_from(&mut h, from);
+    assert_eq!(out.label(), "2 files");
+    assert!(out.as_files().is_empty());
+    h.release();
+    assert_eq!(h.app.selected(), ["files/readme.txt", "files/sub"]);
 }
 
 #[test]
@@ -1406,44 +1390,34 @@ fn a_folder_with_nothing_in_it_can_be_dragged() {
     h.app.enter_dir("files");
     h.frame();
     let from = row(&h, "empty");
-    drag_from(&mut h, from);
-    let paths = h.app.last_drag().expect("a drag out was started");
-    assert_eq!(dragged_names(&h), ["empty"]);
-    assert!(paths[0].is_dir());
-    assert_eq!(fs::read_dir(&paths[0]).unwrap().count(), 0);
+    let out = drag_from(&mut h, from);
+    assert_eq!(out.label(), "1 file");
+    assert!(out.as_files().is_empty());
 }
 
 #[test]
-fn a_drag_waits_for_the_entries_to_be_extracted_while_the_button_is_held() {
+fn a_drag_starts_at_once_without_extracting_first() {
     let (_tmp, archive) = fixture();
     let mut h = opened(&archive, (1100.0, 720.0), theme::light());
     h.app.enter_dir("files");
     h.frame();
-    // Press and move away at once, before waiting for the extraction: the press is kept until
-    // the entries are ready, and the drag starts then while the button is still held.
+    // Press and move away at once: the drag starts on that frame, with nothing extracted yet
+    // and no background job to wait for.
     let from = row(&h, "notes.md");
     h.press_at(from);
-    h.move_to((from.0 + 24.0, from.1 + 24.0));
-    wait(&mut h, |h| h.app.last_drag().is_some());
-    let paths = h
-        .app
-        .last_drag()
-        .expect("the drag starts once the entries are ready");
-    assert_eq!(dragged_names(&h), ["notes.md"]);
-    assert_eq!(fs::read(&paths[0]).unwrap(), b"# notes\n");
+    let out = h.move_to((from.0 + 24.0, from.1 + 24.0));
+    assert!(out.drag_out.is_some(), "the drag starts without waiting");
+    assert!(!h.app.is_busy());
 }
 
 #[test]
-fn a_press_released_before_the_entries_are_ready_leaves_no_drag() {
+fn a_click_on_a_row_selects_it_without_starting_a_drag() {
     let (_tmp, archive) = fixture();
     let mut h = opened(&archive, (1100.0, 720.0), theme::light());
     h.app.enter_dir("files");
     h.frame();
-    let at = row(&h, "data.bin");
-    h.press_at(at);
-    h.release_at(at);
-    idle(&mut h);
-    assert!(h.app.last_drag().is_none());
+    h.click_at(row(&h, "data.bin"));
+    assert!(h.output().drag_out.is_none());
     assert_eq!(h.app.selected(), ["files/data.bin"]);
 }
 
@@ -1460,11 +1434,9 @@ fn the_details_pane_drags_the_selection_out() {
     h.frame();
     assert!(has_text(&h, "已选 2 项"));
     let at = h.get(Role::Label, "内容").center();
-    drag_from(&mut h, at);
-    let paths = h.app.last_drag().expect("a drag out was started");
-    assert_eq!(dragged_names(&h), ["readme.txt", "sub"]);
-    assert_eq!(fs::read(&paths[0]).unwrap(), b"hello\nworld\n");
-    assert_eq!(fs::read(paths[1].join("inner.txt")).unwrap(), b"inner\n");
+    let out = drag_from(&mut h, at);
+    assert_eq!(out.label(), "2 files");
+    assert!(out.as_files().is_empty());
 }
 
 #[test]
@@ -1477,11 +1449,25 @@ fn the_preview_card_drags_its_file_out_as_before() {
     wait(&mut h, |h| h.app.preview_text().is_some());
     h.frame();
     let at = h.get(Role::Label, "hello\nworld").center();
-    h.press_at(at);
-    h.move_to((at.0 + 24.0, at.1 + 24.0));
+    let out = drag_from(&mut h, at);
+    // The file is already extracted for the preview, so it goes as it is.
     let paths = h.app.last_drag().expect("a drag out was started");
     assert_eq!(dragged_names(&h), ["readme.txt"]);
     assert_eq!(fs::read(&paths[0]).unwrap(), b"hello\nworld\n");
+    assert_eq!(out.label(), "readme.txt");
+    assert_eq!(out.as_files(), paths);
+}
+
+#[test]
+fn a_row_of_a_locked_archive_does_not_drag_out() {
+    let (_tmp, archive) = encrypted_zip("right");
+    let mut h = opened(&archive, (1100.0, 720.0), theme::light());
+    h.frame();
+    let from = row(&h, "a.txt");
+    h.press_at(from);
+    let out = h.move_to((from.0 + 24.0, from.1 + 24.0));
+    assert!(out.drag_out.is_none());
+    assert!(has_text(&h, "这个文件已加密，请先在状态栏输入密码"));
 }
 
 /// A point in the title bar's empty space, between its title and its buttons.

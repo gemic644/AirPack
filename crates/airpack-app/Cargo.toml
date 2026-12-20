@@ -17,7 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 airpack-core.workspace = true
-cpui = { version = "=0.3.0", features = ["jpeg", "png"] }
+cpui = { version = "=0.4.1", features = ["jpeg", "png"] }
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
@@ -26,7 +26,7 @@ tempfile.workspace = true
 embed-resource = "3.0.12"
 
 [dev-dependencies]
-cpui-test = "=0.3.0"
+cpui-test = "=0.4.1"
 tempfile.workspace = true
 
 [target.'cfg(windows)'.dependencies]
