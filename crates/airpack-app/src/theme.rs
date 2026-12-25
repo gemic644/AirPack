@@ -1,25 +1,26 @@
-//! AirPack's visual tokens: a warm neutral surface with an orange accent, following the
-//! visual language of a modern file manager without copying another project's theme.
+//! AirPack's visual tokens: a cool indigo-tinted neutral surface with an indigo or cyan accent,
+//! matching the app icon, following the visual language of a modern file manager without
+//! copying another project's theme.
 
 use cpui::{Color, Theme};
 
 /// The light theme.
 pub fn light() -> Theme {
     let mut t = Theme::light()
-        .with_accent(Color::hex(0xc2530f))
+        .with_accent(Color::hex(0x3b5bdb))
         .with_radius(8.0)
         .with_font_size(14.0);
-    t.background = Color::hex(0xf4f1ec);
-    t.surface = Color::hex(0xfbfaf8);
-    t.muted = Color::hex(0xede9e3);
-    t.muted_foreground = Color::hex(0x6e6a64);
-    t.border = Color::hex(0xe2ddd5);
-    t.border_strong = Color::hex(0xc9c2b8);
-    t.foreground = Color::hex(0x201d19);
-    t.secondary = Color::hex(0xe8e3dc);
-    t.secondary_foreground = Color::hex(0x201d19);
-    t.selection = Color::hex(0xc2530f).alpha(0.16);
-    t.ring = Color::hex(0xc2530f).alpha(0.30);
+    t.background = Color::hex(0xf1f5fc);
+    t.surface = Color::hex(0xffffff);
+    t.muted = Color::hex(0xe7eefb);
+    t.muted_foreground = Color::hex(0x58667f);
+    t.border = Color::hex(0xd9e2f3);
+    t.border_strong = Color::hex(0xb6c5e2);
+    t.foreground = Color::hex(0x18233d);
+    t.secondary = Color::hex(0xe5ecfa);
+    t.secondary_foreground = Color::hex(0x18233d);
+    t.selection = Color::hex(0x3b5bdb).alpha(0.16);
+    t.ring = Color::hex(0x3b5bdb).alpha(0.30);
     t.accent_foreground = Color::hex(0xffffff);
     t.control_height = 32.0;
     t.control_height_sm = 26.0;
@@ -34,21 +35,21 @@ pub fn light() -> Theme {
 /// The dark theme.
 pub fn dark() -> Theme {
     let mut t = Theme::dark()
-        .with_accent(Color::hex(0xf2a06a))
+        .with_accent(Color::hex(0x4cc4ff))
         .with_radius(8.0)
         .with_font_size(14.0);
-    t.background = Color::hex(0x14120f);
-    t.surface = Color::hex(0x1c1916);
-    t.muted = Color::hex(0x26221d);
-    t.muted_foreground = Color::hex(0xa8a199);
-    t.border = Color::hex(0x322d27);
-    t.border_strong = Color::hex(0x4a443c);
-    t.foreground = Color::hex(0xede7de);
-    t.secondary = Color::hex(0x2b2620);
-    t.secondary_foreground = Color::hex(0xede7de);
-    t.selection = Color::hex(0xf2a06a).alpha(0.20);
-    t.ring = Color::hex(0xf2a06a).alpha(0.34);
-    t.accent_foreground = Color::hex(0x241109);
+    t.background = Color::hex(0x0f1526);
+    t.surface = Color::hex(0x161d33);
+    t.muted = Color::hex(0x222c48);
+    t.muted_foreground = Color::hex(0x9caad0);
+    t.border = Color::hex(0x2a3557);
+    t.border_strong = Color::hex(0x3f4f7d);
+    t.foreground = Color::hex(0xe8eefc);
+    t.secondary = Color::hex(0x273352);
+    t.secondary_foreground = Color::hex(0xe8eefc);
+    t.selection = Color::hex(0x4cc4ff).alpha(0.22);
+    t.ring = Color::hex(0x4cc4ff).alpha(0.36);
+    t.accent_foreground = Color::hex(0x0b1528);
     t.control_height = 32.0;
     t.control_height_sm = 26.0;
     t.control_height_lg = 40.0;

@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/gemic644/AirPack/actions/workflows/ci.yml/badge.svg)](https://github.com/gemic644/AirPack/actions/workflows/ci.yml)
 
-一个用 Rust 编写的归档工具：命令行与桌面界面，支持创建、解压、测试、更新和浏览多种归档格式。界面使用 [CPUI](https://github.com/DEEIX-AI/cpui) 在 CPU 上渲染，视觉语言参考现代文件管理器（自定义暖中性色底、橙色强调、32 像素行高），但主题、图标和代码全部为本项目原创。
+一个用 Rust 编写的归档工具：命令行与桌面界面，支持创建、解压、测试、更新和浏览多种归档格式。界面使用 [CPUI](https://github.com/DEEIX-AI/cpui) 在 CPU 上渲染，视觉语言参考现代文件管理器（自定义蓝灰冷调中性色底、靛蓝与青蓝强调、32 像素行高），但主题、图标和代码全部为本项目原创。
 
 状态：Linux 与 Windows 均可构建，同一套测试在两个平台运行（CI 在原生 Windows 上运行）。版本号与发布流程见“发布”。
 
