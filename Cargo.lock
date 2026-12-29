@@ -791,14 +791,14 @@ dependencies = [
 
 [[package]]
 name = "cpui"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44e0f3e2c907b462e32b40477a546fc138ebe0b2ab693e3d8f19cd0340f6a2a4"
+version = "0.4.3"
+source = "git+https://github.com/DEEIX-AI/cpui.git?branch=dev#8944efe91a4b83e30a1c631d2a8bcd059ea4195c"
 dependencies = [
  "accesskit",
  "accesskit_winit",
  "cpui-icons",
  "cpui-render",
+ "encoding_rs",
  "icu_segmenter",
  "jni",
  "js-sys",
@@ -824,15 +824,13 @@ dependencies = [
 
 [[package]]
 name = "cpui-icons"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "077450077d95306270d620c01cbda3f695d392459968a235fb66c3803e193b8a"
+version = "0.4.3"
+source = "git+https://github.com/DEEIX-AI/cpui.git?branch=dev#8944efe91a4b83e30a1c631d2a8bcd059ea4195c"
 
 [[package]]
 name = "cpui-render"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48ecfe06c3dd0421963515572b572e17c02854c276abb67396863214872a2e4c"
+version = "0.4.3"
+source = "git+https://github.com/DEEIX-AI/cpui.git?branch=dev#8944efe91a4b83e30a1c631d2a8bcd059ea4195c"
 dependencies = [
  "fontconfig",
  "harfrust",
@@ -857,7 +855,6 @@ dependencies = [
  "wayland-client",
  "web-sys",
  "web-time",
- "windows",
  "windows-sys 0.59.0",
  "winit",
  "x11rb",
@@ -867,9 +864,8 @@ dependencies = [
 
 [[package]]
 name = "cpui-test"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e18c94ca622f441dbac4d7d379e148f6c605d7d0026743ec1747074ee65e18b0"
+version = "0.4.3"
+source = "git+https://github.com/DEEIX-AI/cpui.git?branch=dev#8944efe91a4b83e30a1c631d2a8bcd059ea4195c"
 dependencies = [
  "cpui",
  "cpui-render",

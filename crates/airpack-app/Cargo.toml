@@ -17,7 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 airpack-core.workspace = true
-cpui = { version = "=0.4.1", features = ["jpeg", "png"] }
+cpui = { git = "https://github.com/DEEIX-AI/cpui.git", branch = "dev", features = ["jpeg", "png"] }
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
@@ -26,7 +26,7 @@ tempfile.workspace = true
 embed-resource = "3.0.12"
 
 [dev-dependencies]
-cpui-test = "=0.4.1"
+cpui-test = { git = "https://github.com/DEEIX-AI/cpui.git", branch = "dev" }
 tempfile.workspace = true
 
 [target.'cfg(windows)'.dependencies]

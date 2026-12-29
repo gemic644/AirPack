@@ -11,6 +11,7 @@ mod updater;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,6 +19,7 @@ use std::time::Duration;
 use airpack_core::format::{
     Change, CreateOptions, ExtractOptions, ExtractReport, Method, UpdateOptions,
 };
+use airpack_core::job::JobCtl;
 use airpack_core::model::EntryKind;
 use airpack_core::safety::Overwrite;
 use airpack_core::update::LoadedManifest;
@@ -464,10 +466,12 @@ struct PreparedDrag {
     dir: tempfile::TempDir,
 }
 
-/// What a drag out left for the app: the entries the program it was dropped on asked for, or
-/// why they could not be extracted.
+/// What a drag out is doing for the program it was dropped on: extracting the entries it asked
+/// for, if it has, and what came of it.
 #[derive(Default)]
 struct DragOutcome {
+    /// Progress and cancellation of the extraction, while the drop target waits for the files.
+    preparing: Option<JobCtl>,
     /// The entries extracted when the drop target asked for the files.
     prepared: Option<PreparedDrag>,
     /// Why preparing the drag failed, if it did.
@@ -1167,7 +1171,7 @@ impl AirPack {
 
     /// Opens an archive, replacing the one shown.
     fn start_list(&mut self, path: PathBuf, password: Option<String>, waker: Waker) {
-        if self.job.is_some() {
+        if self.archive_busy() {
             return;
         }
         self.tree_open = BTreeSet::from([String::new()]);
@@ -1349,6 +1353,20 @@ impl AirPack {
         }
     }
 
+    /// Whether the drop target is waiting for entries to be extracted for a drag out.
+    fn drag_preparing(&self) -> bool {
+        self.drag_outcome
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .preparing
+            .is_some()
+    }
+
+    /// Whether the archive is busy with a background job or extracting entries for a drag out.
+    fn archive_busy(&self) -> bool {
+        self.job.is_some() || self.drag_preparing()
+    }
+
     fn request_preview(
         &mut self,
         archive: PathBuf,
@@ -1476,7 +1494,7 @@ impl AirPack {
     /// Extracts the whole archive in one step: next to it, or into a folder named after it.
     fn extract_quick(&mut self, subfolder: bool, waker: Waker) {
         let Some(b) = &self.browser else { return };
-        if self.job.is_some() {
+        if self.archive_busy() {
             return;
         }
         self.extract_kind = ExtractAsk::Quick(subfolder);
@@ -1649,7 +1667,7 @@ impl AirPack {
 
     fn start_update(&mut self, changes: Vec<Change>, waker: Waker) {
         let Some(b) = &self.browser else { return };
-        if self.job.is_some() || !b.can_update() {
+        if self.archive_busy() || !b.can_update() {
             return;
         }
         let options = UpdateOptions {
@@ -1682,7 +1700,7 @@ impl AirPack {
     /// Asks before deleting the selected entries, a selected folder with everything in it.
     fn request_delete(&mut self) {
         let Some(b) = &self.browser else { return };
-        if self.job.is_some() || !b.can_update() || b.selected.is_empty() {
+        if self.archive_busy() || !b.can_update() || b.selected.is_empty() {
             return;
         }
         let paths = b.expand_selection();
@@ -1711,7 +1729,7 @@ impl AirPack {
     /// Opens the rename dialog on the one selected entry.
     fn request_rename(&mut self) {
         let Some(b) = &self.browser else { return };
-        if self.job.is_some() || !b.can_update() || b.selected.len() != 1 {
+        if self.archive_busy() || !b.can_update() || b.selected.len() != 1 {
             return;
         }
         let Some(path) = b.selected.iter().next().cloned() else {
@@ -1921,7 +1939,7 @@ impl AirPack {
     }
 
     fn ask_open(&mut self, ui: &mut Ui<'_>) {
-        if self.job.is_some() {
+        if self.archive_busy() {
             return;
         }
         ui.show_file_dialog(
@@ -1933,7 +1951,7 @@ impl AirPack {
     }
 
     fn open_create(&mut self, ui: &mut Ui<'_>) {
-        if self.job.is_some() {
+        if self.archive_busy() {
             return;
         }
         self.create_error = None;
@@ -1943,7 +1961,7 @@ impl AirPack {
 
     fn open_extract(&mut self, ui: &mut Ui<'_>, only_selected: bool) {
         let Some(b) = &self.browser else { return };
-        if self.job.is_some() {
+        if self.archive_busy() {
             return;
         }
         if self.extract.dest.trim().is_empty() {
@@ -1956,7 +1974,7 @@ impl AirPack {
     }
 
     fn open_add(&mut self, ui: &mut Ui<'_>) {
-        if self.job.is_some() || !self.browser.as_ref().is_some_and(Browser::can_update) {
+        if self.archive_busy() || !self.browser.as_ref().is_some_and(Browser::can_update) {
             return;
         }
         self.add.sources.clear();
@@ -1967,7 +1985,7 @@ impl AirPack {
 
     fn top_bar(&mut self, ui: &mut Ui<'_>) {
         let browsing = self.browser.is_some();
-        let ready = browsing && self.job.is_none();
+        let ready = browsing && !self.archive_busy();
         let can_edit = ready && self.browser.as_ref().is_some_and(Browser::can_update);
         let selected = self.browser.as_ref().map_or(0, |b| b.selected.len());
         let folder = self
@@ -1981,7 +1999,7 @@ impl AirPack {
                 .button("打开")
                 .icon(IconName::FolderOpen)
                 .tooltip("打开归档 (Ctrl+O)")
-                .disabled(self.job.is_some())
+                .disabled(self.archive_busy())
                 .when(!browsing, |b| b.primary())
                 .clicked()
             {
@@ -2055,7 +2073,7 @@ impl AirPack {
                 .icon(IconName::FilePlus)
                 .ghost()
                 .tooltip("新建归档 (Ctrl+N)")
-                .disabled(self.job.is_some())
+                .disabled(self.archive_busy())
                 .clicked()
             {
                 self.apply(Action::NewArchive, ui);
@@ -2262,7 +2280,13 @@ impl AirPack {
         let current: &Browser = browser;
         let selected_paths = &current.selected;
         let outcome = Arc::clone(&self.drag_outcome);
-        let can_drag = self.job.is_none() && !current.needs_password();
+        let preparing = outcome
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .preparing
+            .is_some();
+        let busy = self.job.is_some() || preparing;
+        let can_drag = !busy && !current.needs_password();
         let mut warn_password = false;
 
         let (response, hovered, activated, sort_changed) = if rows.is_empty() {
@@ -2335,13 +2359,14 @@ impl AirPack {
                                 }
                             });
                             if can_drag {
+                                let waker = ui.waker();
                                 let _ = ui.drag_out(&row_response, || {
                                     let tops = if selected_paths.contains(&child.path) {
                                         selected_paths.clone()
                                     } else {
                                         BTreeSet::from([child.path.clone()])
                                     };
-                                    drag_out_later(current, tops, &outcome)
+                                    drag_out_later(current, tops, &outcome, waker.clone())
                                 });
                             } else if current.needs_password()
                                 && ui.input().pressed
@@ -2464,8 +2489,8 @@ impl AirPack {
         let info = MenuInfo {
             count: browser.selected.len(),
             one_file: single.is_some_and(|row| !row.is_dir),
-            can_update: browser.can_update() && self.job.is_none(),
-            ready: self.job.is_none(),
+            can_update: browser.can_update() && !busy,
+            ready: !busy,
         };
         let on_row = matches!(&self.menu_target, Some(Some(_)));
         let chosen = ui
@@ -2604,8 +2629,9 @@ impl AirPack {
         // source for a folder or several entries; for one file it is the preview card.
         let selected: BTreeSet<String> = browser.selected.clone();
         let needs_password = browser.needs_password();
-        let can_drag = !selected.is_empty() && self.job.is_none() && !needs_password;
+        let can_drag = !selected.is_empty() && !self.archive_busy() && !needs_password;
         let outcome = Arc::clone(&self.drag_outcome);
+        let waker = ui.waker();
         let single_file = matches!(chosen.as_slice(), [one] if !one.is_dir);
         let mut warn_password = false;
         let mut open_path = None;
@@ -2737,7 +2763,12 @@ impl AirPack {
                                 }
                             } else if can_drag {
                                 let _ = ui.drag_out(&card, || {
-                                    drag_out_later(browser, selected.clone(), &outcome)
+                                    drag_out_later(
+                                        browser,
+                                        selected.clone(),
+                                        &outcome,
+                                        waker.clone(),
+                                    )
                                 });
                             } else if needs_password && ui.input().pressed && card.pressed() {
                                 warn_password = true;
@@ -2780,7 +2811,7 @@ impl AirPack {
             if !single_file {
                 if can_drag {
                     let _ = ui.drag_out(&pane, || {
-                        drag_out_later(browser, selected.clone(), &outcome)
+                        drag_out_later(browser, selected.clone(), &outcome, waker.clone())
                     });
                 } else if !chosen.is_empty()
                     && needs_password
@@ -2931,6 +2962,28 @@ impl AirPack {
                     .muted();
                 if job.cancellable && ui.button("取消").small().clicked() {
                     job.ctl.cancel();
+                }
+            }
+            let preparing = self
+                .drag_outcome
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .preparing
+                .clone();
+            if let Some(ctl) = preparing {
+                let (files_done, files_total, bytes_done, bytes_total) = ctl.snapshot();
+                ui.text("正在准备拖出…").muted();
+                if bytes_total > 0 && bytes_done > 0 {
+                    let fraction = (bytes_done as f64 / bytes_total as f64).clamp(0.0, 1.0);
+                    ui.progress(fraction).w(120);
+                } else {
+                    ui.spinner();
+                }
+                if files_total > 0 {
+                    ui.text(format!("{files_done}/{files_total}")).muted();
+                }
+                if ui.button("取消").small().clicked() {
+                    ctl.cancel();
                 }
             }
         });
@@ -4081,7 +4134,11 @@ impl App for AirPack {
         #[cfg(windows)]
         self.title_bar(ui, &title);
 
-        if self.job.is_some() || self.preview_aux.is_some() || self.opening.is_some() {
+        if self.job.is_some()
+            || self.preview_aux.is_some()
+            || self.opening.is_some()
+            || self.drag_preparing()
+        {
             ui.request_repaint_after(airpack_core::job::PROGRESS_INTERVAL);
         }
     }
@@ -4134,9 +4191,12 @@ impl AirPack {
         }
     }
 
-    /// Whether a background job is running, for tests.
+    /// Whether a background job or a drag extraction is running, for tests.
     pub fn is_busy(&self) -> bool {
-        self.job.is_some() || self.preview_aux.is_some() || self.opening.is_some()
+        self.job.is_some()
+            || self.preview_aux.is_some()
+            || self.opening.is_some()
+            || self.drag_preparing()
     }
 
     /// The paths the last drag out handed the system, for tests.
@@ -4285,35 +4345,102 @@ fn alt_arrow(ui: &mut Ui<'_>, key: Key) -> bool {
     pressed
 }
 
-/// Extracts the top-level entries `entries` for a drag out that another program asked for,
-/// keeping the folder in `outcome` so that it lives until the drag ends. Returns the paths to
-/// hand over, or none when the entries could not be extracted.
-fn prepare_drag_out(
+/// Keeps asking the window to redraw while the entries of a drag out are extracted, so the
+/// status bar shows how far it is and its Cancel button can be clicked.
+struct WakeTicker {
+    /// Cleared to let the thread end when the extraction finishes.
+    running: Arc<AtomicBool>,
+}
+
+impl WakeTicker {
+    /// Starts waking the window every progress interval until the ticker is dropped.
+    fn start(waker: Waker) -> WakeTicker {
+        let running = Arc::new(AtomicBool::new(true));
+        let flag = Arc::clone(&running);
+        let _ = std::thread::Builder::new()
+            .name("airpack-drag-wake".into())
+            .spawn(move || {
+                while flag.load(Ordering::Relaxed) {
+                    waker.wake();
+                    std::thread::sleep(airpack_core::job::PROGRESS_INTERVAL);
+                }
+            });
+        WakeTicker { running }
+    }
+}
+
+impl Drop for WakeTicker {
+    fn drop(&mut self) {
+        self.running.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Extracts the entries of a drag out the drop target asked for, with `ctl` reporting progress
+/// and carrying the cancel request from the status bar. The result is kept in `outcome` for
+/// `finish_drag_out`: the extracted folder, why it failed, or nothing when cancelled.
+fn extract_drag_out(
     archive: &Path,
     selection: Selection,
     entries: &[String],
     password: Option<String>,
+    ctl: &JobCtl,
     outcome: &Mutex<DragOutcome>,
 ) -> Vec<PathBuf> {
-    match jobs::prepare_drag(archive, selection, entries, password) {
+    let result = match jobs::prepare_drag(archive, selection, entries, password, ctl) {
+        // A cancel that arrived just as the extraction finished still delivers no files.
+        Ok(_) if ctl.is_cancelled() => Err(Error::Cancelled),
+        result => result,
+    };
+    let mut outcome = outcome.lock().unwrap_or_else(|e| e.into_inner());
+    outcome.preparing = None;
+    match result {
         Ok(payload) => {
             let paths = payload.paths.clone();
-            *outcome.lock().unwrap_or_else(|e| e.into_inner()) = DragOutcome {
-                prepared: Some(PreparedDrag {
-                    paths: paths.clone(),
-                    dir: payload.dir,
-                }),
-                error: None,
-            };
+            outcome.prepared = Some(PreparedDrag {
+                paths: paths.clone(),
+                dir: payload.dir,
+            });
+            outcome.error = None;
             paths
         }
+        Err(Error::Cancelled) => {
+            outcome.prepared = None;
+            outcome.error = None;
+            Vec::new()
+        }
         Err(e) => {
-            let mut outcome = outcome.lock().unwrap_or_else(|e| e.into_inner());
             outcome.prepared = None;
             outcome.error = Some(message(&e));
             Vec::new()
         }
     }
+}
+
+/// Runs `extract_drag_out` for a lazy drag out: the extraction shows in the status bar as
+/// preparing, with a Cancel button, and the window is woken as it goes and when it ends.
+fn prepare_drag_out(
+    archive: &Path,
+    selection: Selection,
+    entries: &[String],
+    password: Option<String>,
+    totals: (u64, u64),
+    outcome: &Mutex<DragOutcome>,
+    waker: &Waker,
+) -> Vec<PathBuf> {
+    let ctl = JobCtl::new();
+    ctl.set_totals(totals.0, totals.1);
+    {
+        let mut state = outcome.lock().unwrap_or_else(|e| e.into_inner());
+        state.preparing = Some(ctl.clone());
+        state.prepared = None;
+        state.error = None;
+    }
+    let ticker = WakeTicker::start(waker.clone());
+    waker.wake();
+    let paths = extract_drag_out(archive, selection, entries, password, &ctl, outcome);
+    drop(ticker);
+    waker.wake();
+    paths
 }
 
 /// A drag out of the top-level entries `tops` of `browser`. The entries are extracted only when
@@ -4322,16 +4449,33 @@ fn drag_out_later(
     browser: &Browser,
     tops: BTreeSet<String>,
     outcome: &Arc<Mutex<DragOutcome>>,
+    waker: Waker,
 ) -> DragOut {
-    *outcome.lock().unwrap_or_else(|e| e.into_inner()) = DragOutcome::default();
+    {
+        let mut state = outcome.lock().unwrap_or_else(|e| e.into_inner());
+        if state.preparing.is_some() {
+            // A program is still waiting for the files of another drag out.
+            return DragOut::default();
+        }
+        *state = DragOutcome::default();
+    }
     let count = tops.len();
+    let totals = browser.paths_totals(&tops);
     let archive = browser.path.clone();
     let selection = Selection::Paths(browser.expand_paths(&tops));
     let entries: Vec<String> = tops.into_iter().collect();
     let password = browser.password.clone();
     let outcome = Arc::clone(outcome);
     DragOut::files_later(count, move || {
-        prepare_drag_out(&archive, selection, &entries, password, &outcome)
+        prepare_drag_out(
+            &archive,
+            selection,
+            &entries,
+            password,
+            (totals.bytes, totals.files),
+            &outcome,
+            &waker,
+        )
     })
 }
 
@@ -4533,24 +4677,30 @@ mod tests {
         assert_eq!(window_options().decorations, !cfg!(windows));
     }
 
-    #[test]
-    fn a_lazy_drag_extracts_the_entries_when_the_target_asks_for_them() {
+    /// A zip holding one entry `name` with `data`, for the drag tests.
+    fn archive_with_entry(name: &str, data: &[u8]) -> (tempfile::TempDir, PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
-        let source = tmp.path().join("a.txt");
-        std::fs::write(&source, b"hello\n").unwrap();
+        let source = tmp.path().join("source");
+        std::fs::write(&source, data).unwrap();
         let archive = tmp.path().join("plain.zip");
         airpack_core::format::create(
             &archive,
             FormatId::Zip,
             &[Source {
                 path: source,
-                name: "a.txt".into(),
+                name: name.into(),
                 kind: EntryKind::File,
             }],
             &CreateOptions::default(),
             &airpack_core::job::JobCtl::new(),
         )
         .unwrap();
+        (tmp, archive)
+    }
+
+    #[test]
+    fn a_lazy_drag_extracts_the_entries_when_the_target_asks_for_them() {
+        let (_tmp, archive) = archive_with_entry("a.txt", b"hello\n");
         let entries = vec!["a.txt".to_string()];
         let outcome = Mutex::new(DragOutcome::default());
         let paths = prepare_drag_out(
@@ -4558,16 +4708,77 @@ mod tests {
             Selection::Paths(entries.iter().cloned().collect()),
             &entries,
             None,
+            (6, 1),
             &outcome,
+            &Waker::new(|| {}),
         );
         assert_eq!(paths.len(), 1);
         assert_eq!(paths[0].file_name().unwrap(), "a.txt");
         assert_eq!(std::fs::read(&paths[0]).unwrap(), b"hello\n");
         let outcome = outcome.into_inner().unwrap();
+        assert!(outcome.preparing.is_none());
         assert!(outcome.error.is_none());
         let prepared = outcome.prepared.expect("the folder is kept for the drag");
         assert_eq!(prepared.paths, paths);
         assert!(prepared.dir.path().exists());
+    }
+
+    #[test]
+    fn a_lazy_drag_shows_its_progress_and_how_far_there_is_to_go() {
+        let (_tmp, archive) = archive_with_entry("a.txt", b"hello\n");
+        let entries = vec!["a.txt".to_string()];
+        let outcome = Arc::new(Mutex::new(DragOutcome::default()));
+        let seen = Arc::new(Mutex::new(None));
+        let waker = {
+            let outcome = Arc::clone(&outcome);
+            let seen = Arc::clone(&seen);
+            Waker::new(move || {
+                let state = outcome.lock().unwrap();
+                if let Some(ctl) = &state.preparing
+                    && seen.lock().unwrap().is_none()
+                {
+                    *seen.lock().unwrap() = Some(ctl.snapshot());
+                }
+            })
+        };
+        let paths = prepare_drag_out(
+            &archive,
+            Selection::Paths(entries.iter().cloned().collect()),
+            &entries,
+            None,
+            (6, 1),
+            &outcome,
+            &waker,
+        );
+        assert_eq!(paths.len(), 1);
+        let (_, files_total, _, bytes_total) = seen.lock().unwrap().expect("woken while preparing");
+        assert_eq!((files_total, bytes_total), (1, 6));
+        assert!(outcome.lock().unwrap().preparing.is_none());
+    }
+
+    #[test]
+    fn a_cancelled_lazy_drag_offers_no_files_and_reports_no_error() {
+        let (_tmp, archive) = archive_with_entry("a.txt", b"hello\n");
+        let entries = vec!["a.txt".to_string()];
+        let ctl = JobCtl::new();
+        ctl.cancel();
+        let outcome = Mutex::new(DragOutcome {
+            preparing: Some(ctl.clone()),
+            ..Default::default()
+        });
+        let paths = extract_drag_out(
+            &archive,
+            Selection::Paths(entries.iter().cloned().collect()),
+            &entries,
+            None,
+            &ctl,
+            &outcome,
+        );
+        assert!(paths.is_empty());
+        let outcome = outcome.into_inner().unwrap();
+        assert!(outcome.preparing.is_none());
+        assert!(outcome.prepared.is_none());
+        assert!(outcome.error.is_none(), "cancelling is not a failure");
     }
 
     #[test]
@@ -4581,10 +4792,13 @@ mod tests {
             Selection::Paths(entries.iter().cloned().collect()),
             &entries,
             None,
+            (0, 0),
             &outcome,
+            &Waker::new(|| {}),
         );
         assert!(paths.is_empty());
         let outcome = outcome.into_inner().unwrap();
+        assert!(outcome.preparing.is_none());
         assert!(outcome.prepared.is_none());
         assert!(outcome.error.is_some());
     }
@@ -4595,6 +4809,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().to_path_buf();
         *app.drag_outcome.lock().unwrap() = DragOutcome {
+            preparing: None,
             prepared: Some(PreparedDrag {
                 paths: vec![path.join("a.txt")],
                 dir,
@@ -4609,6 +4824,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().to_path_buf();
         *app.drag_outcome.lock().unwrap() = DragOutcome {
+            preparing: None,
             prepared: Some(PreparedDrag {
                 paths: vec![path.join("a.txt")],
                 dir,
@@ -4623,6 +4839,7 @@ mod tests {
     fn a_failed_lazy_drag_tells_the_user_once_the_drag_ends() {
         let mut app = AirPack::new(None);
         *app.drag_outcome.lock().unwrap() = DragOutcome {
+            preparing: None,
             prepared: None,
             error: Some("不支持的归档格式".into()),
         };
@@ -4631,5 +4848,20 @@ mod tests {
             &app.notice,
             Some((text, Tone::Warning, _)) if text == "无法准备拖出：不支持的归档格式"
         ));
+    }
+
+    #[test]
+    fn a_drag_preparation_shows_progress_and_its_cancel_stops_it() {
+        let ctl = JobCtl::new();
+        ctl.set_totals(100, 2);
+        let app = AirPack::new(None);
+        app.drag_outcome.lock().unwrap().preparing = Some(ctl.clone());
+        let mut h = cpui_test::Harness::new(app);
+        h.frame();
+        let label = |name: &str| h.find(cpui_test::Role::Label, name).is_some();
+        assert!(label("正在准备拖出…"));
+        assert!(label("0/2"));
+        h.click(cpui_test::Role::Button, "取消");
+        assert!(ctl.is_cancelled(), "the Cancel button stops the extraction");
     }
 }

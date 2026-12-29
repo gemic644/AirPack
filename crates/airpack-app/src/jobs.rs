@@ -314,15 +314,15 @@ fn extract_one(
 
 /// Extracts the top-level entries `entries`, all covered by `selection`, into a fresh temporary
 /// folder. Each path returned names the entry itself, so that another program takes it under
-/// the name the archive gives it. Called on the window thread when the program a drag was
-/// dropped on asks for the files.
+/// the name the archive gives it. Called on a worker thread when the program a drag was dropped
+/// on asks for the files; `ctl` reports progress and asks it to stop.
 pub(crate) fn prepare_drag(
     archive: &std::path::Path,
     selection: Selection,
     entries: &[String],
     password: Option<String>,
+    ctl: &JobCtl,
 ) -> Result<DragPayload, Error> {
-    let ctl = JobCtl::new();
     let dir = tempfile::Builder::new()
         .prefix("airpack-drag-")
         .tempdir()
@@ -337,7 +337,7 @@ pub(crate) fn prepare_drag(
             password,
             flatten: false,
         },
-        &ctl,
+        ctl,
     )?;
     if let Some(unsafe_entry) = report.unsafe_entries.first() {
         return Err(Error::UnsafePath(unsafe_entry.clone()));
@@ -536,6 +536,7 @@ mod tests {
             Selection::Paths(entries.iter().cloned().collect()),
             &entries,
             None,
+            &JobCtl::new(),
         )
         .unwrap();
         assert_eq!(payload.paths.len(), 1);
@@ -549,6 +550,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let archive = tmp.path().join("evil.zip");
         zip_with_entry(&archive, "../evil.txt", b"owned\n");
+        let ctl = JobCtl::new();
         for name in [
             "../evil.txt",
             "/etc/passwd",
@@ -561,6 +563,7 @@ mod tests {
                 Selection::Paths(entries.iter().cloned().collect()),
                 &entries,
                 None,
+                &ctl,
             );
             match result {
                 Ok(payload) => {
@@ -584,6 +587,7 @@ mod tests {
             Selection::Paths(entries.iter().cloned().collect()),
             &entries,
             None,
+            &JobCtl::new(),
         );
         assert!(matches!(result, Err(Error::Corrupt(_))));
     }
